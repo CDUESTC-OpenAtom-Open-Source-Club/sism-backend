@@ -4,12 +4,16 @@ import com.sism.iam.application.dto.LoginResponse;
 import com.sism.iam.application.service.AuthService;
 import com.sism.iam.integration.dingtalk.DingTalkProperties;
 import com.sism.common.ApiResponse;
+import com.sism.shared.application.dto.CurrentUser;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -33,11 +37,39 @@ public class DingTalkAuthController {
     public record DingTalkLoginRequest(@NotBlank(message = "免登码不能为空") String authCode) {
     }
 
+    /**
+     * @param dingTalkUserId 可空。传了就与当前登录身份的钉钉号核对，不一致拒绝；不传以令牌里的账号为准
+     * @param targetSysUserId 要切到的系统账号，必须与当前登录身份绑在同一个钉钉号上
+     */
+    public record DingTalkSwitchIdentityRequest(
+            String dingTalkUserId,
+            @NotNull(message = "目标账号不能为空") Long targetSysUserId
+    ) {
+    }
+
     @PostMapping("/login")
     @Operation(summary = "钉钉免登")
     public ResponseEntity<ApiResponse<LoginResponse>> login(
             @Valid @RequestBody DingTalkLoginRequest request) {
         LoginResponse response = authService.loginByDingTalk(request.authCode());
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @PostMapping("/switch")
+    @Operation(summary = "切换钉钉身份",
+            description = "同一钉钉号绑定的多个系统账号之间切换，返回目标账号的新令牌。"
+                    + "需携带当前身份的令牌，旧令牌不失效")
+    public ResponseEntity<ApiResponse<LoginResponse>> switchIdentity(
+            @AuthenticationPrincipal CurrentUser currentUser,
+            @Valid @RequestBody DingTalkSwitchIdentityRequest request) {
+        if (currentUser == null || currentUser.getId() == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.error(2000, "未登录"));
+        }
+        LoginResponse response = authService.switchIdentity(
+                request.dingTalkUserId(),
+                request.targetSysUserId(),
+                currentUser.getId()
+        );
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 

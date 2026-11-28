@@ -9,12 +9,17 @@ import com.sism.iam.domain.user.UsernamePolicy;
 import com.sism.iam.integration.dingtalk.DingTalkUserBindingService;
 import com.sism.iam.integration.dingtalk.domain.DingTalkUserBinding;
 import com.sism.organization.domain.OrganizationRepository;
+import com.sism.organization.domain.SysOrg;
 import com.sism.shared.domain.exception.AuthenticationException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -22,9 +27,13 @@ import java.util.Map;
  * AuthService - 认证服务
  * 处理用户登录、注册等认证逻辑
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AuthService {
+
+    /** 钉钉多身份切换被拒绝的业务码，GlobalExceptionHandler 映射为 HTTP 403。 */
+    private static final String IDENTITY_NOT_ALLOWED = "IDENTITY_NOT_ALLOWED";
 
     private final UserRepository userRepository;
     private final JwtTokenService jwtTokenService;
@@ -70,7 +79,7 @@ public class AuthService {
         String refreshToken = jwtTokenService.generateRefreshToken(user, roleCodes);
         var organization = organizationRepository.findById(user.getOrgId()).orElse(null);
 
-        return LoginResponse.fromUser(
+        LoginResponse response = LoginResponse.fromUser(
                 user,
                 roleCodes,
                 organization != null ? organization.getName() : null,
@@ -80,11 +89,14 @@ public class AuthService {
                 refreshToken,
                 jwtTokenService.getExpirationSeconds()
         );
+        fillIdentitiesIfBound(user.getId(), response);
+        return response;
     }
 
     /**
      * 钉钉免登：免登码换取钉钉用户，按手机号自动绑定既有账号并签发本系统令牌。
      * 方案A：不自动注册，未匹配到账号时直接拒绝。
+     * 多身份：登录的永远是一号身份（identities 里 slot=1 的那条），identities 带出该钉钉号的全部身份。
      */
     @Transactional
     public LoginResponse loginByDingTalk(String authCode) {
@@ -92,29 +104,69 @@ public class AuthService {
             throw new IllegalArgumentException("免登码不能为空");
         }
 
-        DingTalkUserBinding binding = dingTalkUserBindingService.resolveByAuthCode(authCode);
-
-        User user = userRepository.findById(binding.getSysUserId())
-                .filter(User::getIsActive)
-                .orElseThrow(() -> new AuthenticationException(
-                        "DINGTALK_UNBOUND", "尚未开通本系统账号，请联系系统管理员开通"));
+        List<DingTalkUserBinding> bindings = dingTalkUserBindingService.resolveAllByAuthCode(authCode);
+        User user = loadActiveUser(bindings.get(0).getSysUserId());
 
         List<String> roleCodes = userRepository.findRoleCodesByUserId(user.getId());
         List<String> permissions = userRepository.findPermissionCodesByUserId(user.getId());
         String accessToken = jwtTokenService.generateToken(user, roleCodes);
         String refreshToken = jwtTokenService.generateRefreshToken(user, roleCodes);
-        var organization = organizationRepository.findById(user.getOrgId()).orElse(null);
 
-        return LoginResponse.fromUser(
-                user,
-                roleCodes,
-                organization != null ? organization.getName() : null,
-                organization != null ? organization.getType().name() : null,
-                permissions,
-                accessToken,
-                refreshToken,
-                jwtTokenService.getExpirationSeconds()
-        );
+        LoginResponse response = buildLoginResponse(user, roleCodes, permissions, accessToken, refreshToken);
+        response.setIdentities(toIdentities(bindings));
+        return response;
+    }
+
+    /**
+     * 钉钉多身份切换：为同一钉钉号下的另一个系统账号签发新令牌，效果等同换账号登录。
+     *
+     * <p>归属校验以令牌里的当前账号为准，不信请求体：当前账号必须绑在这个钉钉号上，目标账号也必须
+     * 绑在这个钉钉号上，缺一都拒绝。请求体的 dingTalkUserId 只做一致性核对，传空则以当前账号的绑定为准。
+     *
+     * <p>旧令牌不拉黑：新旧令牌并存，旧令牌在到期或登出前照常可用。
+     *
+     * @param dingTalkUserId   请求体里的钉钉号，可空
+     * @param targetSysUserId  要切到的系统账号
+     * @param currentSysUserId 令牌里的当前系统账号
+     */
+    @Transactional(readOnly = true)
+    public LoginResponse switchIdentity(String dingTalkUserId, Long targetSysUserId, Long currentSysUserId) {
+        if (currentSysUserId == null || targetSysUserId == null) {
+            throw identityNotAllowed(currentSysUserId, targetSysUserId, "当前登录身份或目标账号缺失");
+        }
+        DingTalkUserBinding currentBinding = dingTalkUserBindingService.findBySysUserId(currentSysUserId)
+                .orElseThrow(() -> identityNotAllowed(currentSysUserId, targetSysUserId, "当前登录身份未绑定钉钉"));
+        if (dingTalkUserId != null && !dingTalkUserId.isBlank()
+                && !dingTalkUserId.equals(currentBinding.getDingTalkUserId())) {
+            throw identityNotAllowed(currentSysUserId, targetSysUserId, "请求体钉钉号与当前登录身份不一致");
+        }
+
+        String ownerDingTalkUserId = currentBinding.getDingTalkUserId();
+        List<DingTalkUserBinding> bindings = dingTalkUserBindingService.findAllByDingTalkUserId(ownerDingTalkUserId);
+        boolean targetBound = bindings.stream()
+                .anyMatch(binding -> targetSysUserId.equals(binding.getSysUserId()));
+        if (!targetBound) {
+            throw identityNotAllowed(currentSysUserId, targetSysUserId, "目标账号不在该钉钉号的绑定内");
+        }
+
+        User target = userRepository.findById(targetSysUserId)
+                .filter(User::getIsActive)
+                .orElseThrow(() -> identityNotAllowed(currentSysUserId, targetSysUserId,
+                        "目标账号已停用", "目标身份已停用，请联系管理员"));
+
+        List<String> roleCodes = userRepository.findRoleCodesByUserId(target.getId());
+        List<String> permissions = userRepository.findPermissionCodesByUserId(target.getId());
+        String accessToken = jwtTokenService.generateToken(target, roleCodes);
+        String refreshToken = jwtTokenService.generateRefreshToken(target, roleCodes);
+
+        Long fromOrgId = userRepository.findById(currentSysUserId).map(User::getOrgId).orElse(null);
+        log.info("[Identity] 钉钉身份切换：dingTalkUserId={}, fromUserId={}, fromOrgId={}, toUserId={}, toOrgId={}, at={}",
+                ownerDingTalkUserId, currentSysUserId, fromOrgId, target.getId(), target.getOrgId(),
+                LocalDateTime.now());
+
+        LoginResponse response = buildLoginResponse(target, roleCodes, permissions, accessToken, refreshToken);
+        response.setIdentities(toIdentities(bindings));
+        return response;
     }
 
     /**
@@ -208,6 +260,87 @@ public class AuthService {
             Long scopeOrgId,
             Boolean scopeValid
     ) {
+    }
+
+    private User loadActiveUser(Long sysUserId) {
+        return userRepository.findById(sysUserId)
+                .filter(User::getIsActive)
+                .orElseThrow(() -> new AuthenticationException(
+                        "DINGTALK_UNBOUND", "尚未开通本系统账号，请联系系统管理员开通"));
+    }
+
+    private LoginResponse buildLoginResponse(User user, List<String> roleCodes, List<String> permissions,
+                                             String accessToken, String refreshToken) {
+        var organization = organizationRepository.findById(user.getOrgId()).orElse(null);
+        return LoginResponse.fromUser(
+                user,
+                roleCodes,
+                organization != null ? organization.getName() : null,
+                organization != null ? organization.getType().name() : null,
+                permissions,
+                accessToken,
+                refreshToken,
+                jwtTokenService.getExpirationSeconds()
+        );
+    }
+
+    /**
+     * 账号密码登录的账号若绑定了钉钉号，同样带出全部身份；没绑定的保持空列表，
+     * 前端只在 identities 多于一条时显示切换入口。
+     */
+    private void fillIdentitiesIfBound(Long sysUserId, LoginResponse response) {
+        DingTalkUserBinding binding = dingTalkUserBindingService.findBySysUserId(sysUserId).orElse(null);
+        if (binding == null) {
+            return;
+        }
+        response.setIdentities(toIdentities(
+                dingTalkUserBindingService.findAllByDingTalkUserId(binding.getDingTalkUserId())));
+    }
+
+    /**
+     * 绑定列表 → 身份列表。入参已按 sys_user_id 升序，席位号即列表位次（从 1 起）。
+     * 账号按 sysUserId 批量查出（含姓名，前端身份菜单要用各身份自己的姓名）；
+     * 账号已被删除的极端情况仍保留席位条目、姓名等字段置空（防御，正常不会发生）。
+     * 已停用账号照常列出，切过去时由 {@link #switchIdentity} 拦截。
+     */
+    private List<LoginResponse.IdentityDTO> toIdentities(List<DingTalkUserBinding> bindings) {
+        if (bindings.isEmpty()) {
+            return List.of();
+        }
+        List<Long> sysUserIds = bindings.stream().map(DingTalkUserBinding::getSysUserId).toList();
+        Map<Long, User> users = new HashMap<>();
+        for (User user : userRepository.findAllByIds(sysUserIds)) {
+            users.put(user.getId(), user);
+        }
+
+        List<LoginResponse.IdentityDTO> identities = new ArrayList<>(bindings.size());
+        for (DingTalkUserBinding binding : bindings) {
+            User identity = users.get(binding.getSysUserId());
+            SysOrg organization = identity == null || identity.getOrgId() == null
+                    ? null
+                    : organizationRepository.findById(identity.getOrgId()).orElse(null);
+            identities.add(new LoginResponse.IdentityDTO(
+                    binding.getSysUserId(),
+                    identity != null ? identity.getOrgId() : null,
+                    organization != null ? organization.getName() : null,
+                    organization != null ? organization.getType().name() : null,
+                    identity != null ? userRepository.findRoleCodesByUserId(identity.getId()) : List.of(),
+                    identities.size() + 1,
+                    identity != null ? identity.getRealName() : null
+            ));
+        }
+        return List.copyOf(identities);
+    }
+
+    /** 归属校验不过：记一条 warn 便于追查，再抛 IDENTITY_NOT_ALLOWED（HTTP 403，映射在 GlobalExceptionHandler）。 */
+    private AuthenticationException identityNotAllowed(Long fromUserId, Long toUserId, String reason) {
+        return identityNotAllowed(fromUserId, toUserId, reason, "身份不属于当前钉钉账号");
+    }
+
+    private AuthenticationException identityNotAllowed(Long fromUserId, Long toUserId, String reason, String message) {
+        log.warn("[Identity] 钉钉身份切换被拒绝：fromUserId={}, toUserId={}, reason={}",
+                fromUserId, toUserId, reason);
+        return new AuthenticationException(IDENTITY_NOT_ALLOWED, message);
     }
 
     private java.util.Optional<User> findUserByAccount(String account) {

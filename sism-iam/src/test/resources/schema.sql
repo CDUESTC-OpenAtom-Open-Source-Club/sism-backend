@@ -1,4 +1,6 @@
--- JpaUserNotificationRepositoryInternalTest 专用建表（H2；与 V105 生产态对齐）
+-- sism-iam JPA 切片测试建表（H2；各表与生产态对齐，表头注明对应迁移）
+
+-- JpaUserNotificationRepositoryInternalTest 专用（与 V105 生产态对齐）
 -- 实体注解 columnDefinition="jsonb" 为 PG 专属，H2 用 JSON 等价替代
 DROP TABLE IF EXISTS sys_user_notification;
 
@@ -20,3 +22,30 @@ CREATE TABLE sys_user_notification (
     created_at           TIMESTAMP    NOT NULL,
     updated_at           TIMESTAMP    NOT NULL
 );
+
+-- DingTalkUserBindingRepositoryTest 专用（与 V86 建表 + V108 唯一键换代后的生产态对齐）
+-- V108：dingtalk_user_id 单列唯一 → (dingtalk_user_id, sys_user_id) 复合唯一；sys_user_id 仍单列唯一
+-- 生产库对 sys_user 的外键在切片测试里没有对应表，不建
+DROP TABLE IF EXISTS sys_dingtalk_binding;
+
+CREATE TABLE sys_dingtalk_binding (
+    id                  BIGINT       NOT NULL PRIMARY KEY,
+    sys_user_id         BIGINT       NOT NULL,
+    dingtalk_user_id    VARCHAR(64)  NOT NULL,
+    dingtalk_union_id   VARCHAR(64),
+    dingtalk_name       VARCHAR(100),
+    corp_id             VARCHAR(64),
+    mobile              VARCHAR(20),
+    bound_source        VARCHAR(16)  NOT NULL DEFAULT 'AUTO',
+    bound_at            TIMESTAMP    NOT NULL,
+    created_at          TIMESTAMP    NOT NULL,
+    updated_at          TIMESTAMP    NOT NULL,
+    CONSTRAINT uk_sys_dingtalk_binding_user UNIQUE (sys_user_id),
+    CONSTRAINT uk_sys_dingtalk_binding_dingtalk_user_sys_user UNIQUE (dingtalk_user_id, sys_user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sys_dingtalk_binding_dingtalk_user
+    ON sys_dingtalk_binding(dingtalk_user_id);
+
+-- 生产库由 BIGSERIAL 自带同名序列；实体用 SEQUENCE 生成主键，H2 需显式建
+CREATE SEQUENCE IF NOT EXISTS sys_dingtalk_binding_id_seq START WITH 1 INCREMENT BY 1;

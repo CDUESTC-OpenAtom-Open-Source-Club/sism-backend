@@ -24,6 +24,12 @@ public class LoginResponse {
     private String username;
     private String realName;
     private UserInfo user;
+    /**
+     * 当前钉钉号可切换的全部身份，按席位排序（slot=1 是一号，也是免登默认登录的账号）。
+     * 钉钉免登、身份切换、以及绑定了钉钉号的账号密码登录都会填充；
+     * 未绑定钉钉的账号密码登录为空列表。
+     */
+    private List<IdentityDTO> identities = List.of();
 
     public static LoginResponse fromUser(User user, String accessToken, String refreshToken, long expiresIn) {
         return fromUser(
@@ -88,5 +94,22 @@ public class LoginResponse {
         private List<String> roles;
         /** 有效权限码：后端按「角色 + 组织作用域」计算后下发，前端只消费、不再硬编码 */
         private List<String> permissions;
+    }
+
+    /**
+     * 一个可切换的身份 = 一条系统账号（一个部门席位）。
+     *
+     * @param slot 席位号，从 1 开始，按 sys_user_id 升序编号；登录后保持不变，切换身份不重排
+     * @param realName 该席位账号的姓名（sys_user.real_name），前端身份菜单按它显示各身份自己的姓名
+     */
+    public record IdentityDTO(
+            Long sysUserId,
+            Long orgId,
+            String orgName,
+            String orgType,
+            List<String> roles,
+            Integer slot,
+            String realName
+    ) {
     }
 }

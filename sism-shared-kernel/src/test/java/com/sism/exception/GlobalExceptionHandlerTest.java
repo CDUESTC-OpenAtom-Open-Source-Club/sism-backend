@@ -118,6 +118,35 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void shouldMapIdentityNotAllowedToForbiddenWithOriginalMessage() {
+        // 钉钉多身份切换被拒绝：前端把 401 当登录态失效去刷新令牌，所以必须走 403，文案原样透传
+        var response = handler.handleAuthenticationException(
+                new com.sism.shared.domain.exception.AuthenticationException(
+                        "IDENTITY_NOT_ALLOWED", "身份不属于当前钉钉账号"));
+
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        ApiResponse<Void> body = response.getBody();
+        assertNotNull(body);
+        assertFalse(body.isSuccess());
+        assertEquals(2006, body.getCode());
+        assertEquals("身份不属于当前钉钉账号", body.getMessage());
+    }
+
+    @Test
+    void shouldKeepOtherUnmappedAuthCodesOnBadRequest() {
+        // 只给 IDENTITY_NOT_ALLOWED 加了映射：其余钉钉登录失败码维持原来的 400 / 400
+        var response = handler.handleAuthenticationException(
+                new com.sism.shared.domain.exception.AuthenticationException(
+                        "DINGTALK_UNBOUND", "尚未开通本系统账号，请联系系统管理员开通"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        ApiResponse<Void> body = response.getBody();
+        assertNotNull(body);
+        assertEquals(com.sism.common.ErrorCodes.BAD_REQUEST, body.getCode());
+        assertEquals("尚未开通本系统账号，请联系系统管理员开通", body.getMessage());
+    }
+
+    @Test
     void shouldConvertMalformedJsonToBadRequestResponse() {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/indicators/reminders/statuses");
         request.addHeader("X-Request-ID", "req-malformed-json");

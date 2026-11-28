@@ -607,7 +607,7 @@ public class GlobalExceptionHandler {
             case "INVALID_CREDENTIALS", "2001" -> ErrorCodes.INVALID_CREDENTIALS;
             case "USER_DISABLED", "2002" -> ErrorCodes.USER_DISABLED;
             case "USER_LOCKED", "2003" -> ErrorCodes.USER_LOCKED;
-            case "403", "AUTHORIZATION_FAILED", "INSUFFICIENT_PERMISSION" -> ErrorCodes.INSUFFICIENT_PERMISSION;
+            case "403", "AUTHORIZATION_FAILED", "INSUFFICIENT_PERMISSION", "IDENTITY_NOT_ALLOWED" -> ErrorCodes.INSUFFICIENT_PERMISSION;
             case "404", "RESOURCE_NOT_FOUND", "DATA_NOT_FOUND" -> ErrorCodes.DATA_NOT_FOUND;
             case "409", "DATA_ALREADY_EXISTS" -> ErrorCodes.DATA_ALREADY_EXISTS;
             case "422", "INVALID_STATUS" -> ErrorCodes.INVALID_STATUS;
@@ -652,7 +652,7 @@ public class GlobalExceptionHandler {
             case "400", "BUSINESS_ERROR" -> HttpStatus.BAD_REQUEST;
             case "401", "AUTHENTICATION_FAILED", "INVALID_CREDENTIALS", "USER_DISABLED", "USER_LOCKED",
                     "2001", "2002", "2003" -> HttpStatus.UNAUTHORIZED;
-            case "403", "AUTHORIZATION_FAILED" -> HttpStatus.FORBIDDEN;
+            case "403", "AUTHORIZATION_FAILED", "IDENTITY_NOT_ALLOWED" -> HttpStatus.FORBIDDEN;
             case "404", "RESOURCE_NOT_FOUND" -> HttpStatus.NOT_FOUND;
             case "409" -> HttpStatus.CONFLICT;
             case "422", "INVALID_STATUS" -> HttpStatus.UNPROCESSABLE_ENTITY;

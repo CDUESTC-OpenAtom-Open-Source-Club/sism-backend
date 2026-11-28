@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,6 +19,10 @@ import java.util.Optional;
  * a DingTalk user must match an existing SISM account (by mobile, or by unique
  * real-name fallback) before access is granted; the binding row is created
  * automatically on first match.
+ *
+ * One DingTalk account may be bound to several SISM accounts (the same person's
+ * seats in different departments, V108). Auto-binding only ever creates the
+ * primary seat; the extra seats are provisioned by administrators.
  *
  * Bindings are also provisioned proactively ("绑定前置") from the SISM side:
  * sys_user.phone → DingTalk userId via getbymobile, so todo pushes work before
@@ -32,8 +37,21 @@ public class DingTalkUserBindingService {
     private final DingTalkUserBindingRepository bindingRepository;
     private final UserRepository userRepository;
 
+    /**
+     * 单条解析，兼容只需要一个账号的旧链路：多绑定时返回一号身份（sys_user_id 最小的那条）。
+     * 需要全部身份的调用方用 {@link #resolveAllByAuthCode}。
+     */
     @Transactional
     public DingTalkUserBinding resolveByAuthCode(String authCode) {
+        return resolveAllByAuthCode(authCode).get(0);
+    }
+
+    /**
+     * 免登码 → 钉钉 userId → 该钉钉号的全部绑定，按 sys_user_id 升序（一号身份排第一）。
+     * 已有绑定直接返回；一条都没有才走 {@link #autoBind} 自动绑定主身份，此时只返回一条。
+     */
+    @Transactional
+    public List<DingTalkUserBinding> resolveAllByAuthCode(String authCode) {
         if (authCode == null || authCode.isBlank()) {
             throw new IllegalArgumentException("authCode is required");
         }
@@ -52,12 +70,25 @@ public class DingTalkUserBindingService {
             throw new AuthenticationException("DINGTALK_AUTH_FAILED", "钉钉免登失败，请重新进入应用");
         }
 
-        Optional<DingTalkUserBinding> existing = bindingRepository.findByDingTalkUserId(dingTalkUserId);
-        if (existing.isPresent()) {
-            return existing.get();
+        List<DingTalkUserBinding> existing = findAllByDingTalkUserId(dingTalkUserId);
+        if (!existing.isEmpty()) {
+            return existing;
         }
 
-        return autoBind(dingTalkUserId);
+        return List.of(autoBind(dingTalkUserId));
+    }
+
+    /**
+     * 某钉钉号的全部绑定，按 sys_user_id 升序；钉钉号为空或没有绑定返回空列表。只读，不触发自动绑定。
+     */
+    @Transactional(readOnly = true)
+    public List<DingTalkUserBinding> findAllByDingTalkUserId(String dingTalkUserId) {
+        if (dingTalkUserId == null || dingTalkUserId.isBlank()) {
+            return List.of();
+        }
+        return bindingRepository.findAllByDingTalkUserId(dingTalkUserId).stream()
+                .sorted(Comparator.comparing(DingTalkUserBinding::getSysUserId))
+                .toList();
     }
 
     @Transactional
