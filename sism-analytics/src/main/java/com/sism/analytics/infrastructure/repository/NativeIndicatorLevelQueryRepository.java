@@ -77,6 +77,34 @@ public class NativeIndicatorLevelQueryRepository implements IndicatorLevelQueryR
         return result;
     }
 
+    /** 归口存在性判定（2026-11-29）：指标 → 任务 → 计划.functional_org_id 链路，详见接口注释。
+     *  注意：不能在 SQL 里写 LIMIT——setMaxResults(1) 会让 Hibernate 再追加 fetch first 句，两者相连语法报错。 */
+    private static final String SQL_EXISTS_GUIKOU = """
+            SELECT 1
+            FROM public.indicator i
+            INNER JOIN public.sys_task t
+                    ON t.task_id = i.task_id
+            INNER JOIN public.plan p
+                    ON p.id = t.plan_id
+            WHERE COALESCE(i.is_deleted, false) = false
+              AND i.status = :distributedStatus
+              AND i.target_org_id = :targetOrgId
+              AND p.functional_org_id = :functionalOrgId
+            """;
+
+    @Override
+    public boolean existsGuikouIndicator(Long targetOrgId, Long functionalOrgId) {
+        if (targetOrgId == null || functionalOrgId == null) {
+            return false;
+        }
+        var query = entityManager.createNativeQuery(SQL_EXISTS_GUIKOU)
+                .setParameter("distributedStatus", INDICATOR_STATUS_DISTRIBUTED)
+                .setParameter("targetOrgId", targetOrgId)
+                .setParameter("functionalOrgId", functionalOrgId);
+        query.setMaxResults(1);
+        return !query.getResultList().isEmpty();
+    }
+
     private static long toLong(Object value) {
         if (value instanceof Number number) {
             return number.longValue();

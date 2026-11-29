@@ -78,18 +78,29 @@ public class IndicatorLevelService {
     }
 
     /**
-     * 视角 → 查询组织 ID：全量视角可用任意组织（不传 = 全校）；
-     * 学院/职能视角强制为本组织，越权查他人组织 → 403。
+     * 视角 → 查询组织 ID（2026-11-29 扩展：职能视角可查自己归口学院）。
+     *
+     * <p>全量视角可用任意组织（不传 = 全校）；学院视角强制本院；职能视角 = 本部门 +
+     * 归口学院——归口判定 = 存在指标 target=该学院 且其任务所属计划
+     * functional_org_id=本部门（生产数据的 owner_org_id 全是战略部代发，
+     * 归口只存在于 plan.functional_org_id，2026-11-29 实测）；其余跨组织查询 → 403。</p>
      */
-    private static Long resolveOrgId(DashboardScope scope, Long requestedOrgId) {
+    private Long resolveOrgId(DashboardScope scope, Long requestedOrgId) {
         if (scope.isFull()) {
             return requestedOrgId;
         }
-        if (requestedOrgId != null && !scope.orgId().equals(requestedOrgId)) {
-            throw new AccessDeniedException(
-                    "无权查看组织 " + requestedOrgId + " 的鉴定明细，只能查询自己组织的数据");
+        if (requestedOrgId == null) {
+            return scope.orgId();
         }
-        return scope.orgId();
+        if (scope.orgId().equals(requestedOrgId)) {
+            return requestedOrgId;
+        }
+        if (scope.kind() == DashboardScope.Kind.FUNCTIONAL
+                && indicatorLevelQueryRepository.existsGuikouIndicator(requestedOrgId, scope.orgId())) {
+            return requestedOrgId;
+        }
+        throw new AccessDeniedException(
+                "无权查看组织 " + requestedOrgId + " 的鉴定明细（职能视角仅可查本部门及归口学院，学院视角仅可查本院）");
     }
 
     private static IndicatorLevelItemDTO toItem(IndicatorLevelRow row, int month) {

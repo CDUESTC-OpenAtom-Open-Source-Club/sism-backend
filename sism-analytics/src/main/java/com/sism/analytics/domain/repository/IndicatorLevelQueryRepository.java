@@ -26,6 +26,21 @@ public interface IndicatorLevelQueryRepository {
     List<IndicatorLevelRow> fetchIndicatorLevels(String startMonth, String endMonth, Long targetOrgId);
 
     /**
+     * 归口判定（2026-11-29）：是否存在「指标 target = 该学院，且指标所在计划的
+     * functional_org_id = 该职能部门」的在用指标。
+     *
+     * <p>背景：生产/本地数据的 indicator.owner_org_id 全是战略发展部（代发通道），
+     * 真实归口只存在于 plan.functional_org_id（2026-11-29 实测：商学院 54 个指标
+     * owner 全为战略部，按 plan.functional_org_id 分布为教务处 11/科技处 9/就业 8/
+     * 学工 8/招生 7/人力 6/产教 5）。职能部门下钻归口学院的明细权限以此判定。</p>
+     *
+     * @param targetOrgId     学院组织 ID（被查方）
+     * @param functionalOrgId 职能部门组织 ID（当前用户组织）
+     * @return true = 该学院在当前职能部门的归口范围内，允许查询其鉴定明细
+     */
+    boolean existsGuikouIndicator(Long targetOrgId, Long functionalOrgId);
+
+    /**
      * 行级鉴定明细。
      *
      * @param selfRating     自评等级（AHEAD/NORMAL/DELAYED；可能为 null）
