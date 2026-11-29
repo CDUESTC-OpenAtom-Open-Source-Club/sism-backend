@@ -43,6 +43,16 @@ public class DingTalkClient {
             String mobile
     ) {}
 
+    /**
+     * 扫码登录换回的用户身份。unionId 在同一企业内跨应用稳定，openId 只在当前应用内有效，
+     * 所以判断"是不是同一个钉钉人"一律用 unionId。
+     */
+    public record DingTalkSnsUser(
+            String unionId,
+            String openId,
+            String nick
+    ) {}
+
     public DingTalkClient(DingTalkProperties properties) {
         this.properties = properties;
         this.httpClient = HttpClient.newBuilder()
@@ -107,6 +117,151 @@ public class DingTalkClient {
                 Map.of("code", authCode),
                 "getuserinfo");
         return result == null ? null : textOrNull(result.path("userid"));
+    }
+
+    /**
+     * 扫码登录：临时授权码换用户身份。
+     *
+     * <p>接口：{@code POST /sns/getuserinfo_bycode?accessKey=..&timestamp=..&signature=..}，
+     * 请求体 {@code {"tmp_auth_code": "..."}}，成功时 {@code user_info} 里有
+     * {@code nick / unionid / openid}。
+     *
+     * <p>与免登的区别：免登走 {@code topapi/v2/user/getuserinfo}（access_token + 企业内 userid），
+     * 扫码走 SNS 域（appKey + HMAC 签名 + 企业外身份），两者不能混用。
+     *
+     * <p>签名算法：{@code Base64(HmacSHA256(timestamp, appSecret))}，timestamp 取毫秒字符串。
+     * **待钉钉后台确认**：该接口要求应用已在「登录与分享」里勾选扫码登录能力并配置回调域名，
+     * 权限未开通时钉钉会返回 errcode 60011（无权限）或 60121，本方法统一抛
+     * {@link DingTalkApiException}，由上层转成可读错误。
+     *
+     * @param authCode 钉钉回调带回的一次性授权码（tmp_auth_code）
+     */
+    public DingTalkSnsUser getSnsUserByAuthCode(String authCode) {
+        if (authCode == null || authCode.isBlank()) {
+            throw new DingTalkApiException("DingTalk sns/getuserinfo_bycode requires tmp_auth_code");
+        }
+        if (!isAvailable()) {
+            throw new DingTalkApiException("DingTalk integration is not configured");
+        }
+
+        String timestamp = String.valueOf(System.currentTimeMillis());
+        String url = properties.getOapiBaseUrl() + "/sns/getuserinfo_bycode"
+                + "?accessKey=" + urlencode(properties.getAppKey())
+                + "&timestamp=" + urlencode(timestamp)
+                + "&signature=" + urlencode(signHmacSha256(timestamp, properties.getAppSecret()));
+
+        JsonNode body;
+        try {
+            body = readJson(exchange(HttpRequest.newBuilder(URI.create(url))
+                    .header("Content-Type", "application/json")
+                    .POST(jsonBody(Map.of("tmp_auth_code", authCode.trim())))
+                    .build()));
+        } catch (DingTalkApiException ex) {
+            throw new DingTalkApiException("DingTalk sns/getuserinfo_bycode call failed: " + ex.getMessage(), ex);
+        }
+
+        assertLegacyOk(body, "sns/getuserinfo_bycode");
+        JsonNode userInfo = body.path("user_info");
+        if (userInfo.isMissingNode() || !userInfo.isObject()) {
+            throw new DingTalkApiException("DingTalk sns/getuserinfo_bycode response missing user_info");
+        }
+        String unionId = textOrNull(userInfo.path("unionid"));
+        if (unionId == null) {
+            throw new DingTalkApiException("DingTalk sns/getuserinfo_bycode response missing unionid");
+        }
+        return new DingTalkSnsUser(
+                unionId,
+                textOrNull(userInfo.path("openid")),
+                textOrNull(userInfo.path("nick"))
+        );
+    }
+
+    /**
+     * 新版 OAuth2 扫码授权码换用户身份（2026-11-29 定稿路径）。
+     *
+     * 背景：授权页 login.dingtalk.com/oauth2/auth 发的 code 与旧免登码不通用——
+     * 旧接口 sns/getuserinfo_bycode 会报 errcode=40078「不存在的临时授权码」
+     * （2026-11-29 真机扫码实测）。正确链路：
+     *   ① POST /v1.0/oauth2/userAccessToken：clientId+clientSecret+code+grantType 换用户票
+     *   ② GET  /v1.0/contact/users/me（x-acs-dingtalk-access-token 头）→ unionId / nickName
+     *
+     * @param code 扫码授权页回跳带回的一次性授权码
+     */
+    public DingTalkSnsUser getSnsUserByQrCode(String code) {
+        if (code == null || code.isBlank()) {
+            throw new DingTalkApiException("DingTalk oauth2/userAccessToken requires code");
+        }
+        if (!isAvailable()) {
+            throw new DingTalkApiException("DingTalk integration is not configured");
+        }
+
+        HttpRequest tokenReq = HttpRequest.newBuilder(URI.create(properties.getApiBaseUrl()
+                + "/v1.0/oauth2/userAccessToken"))
+                .header("Content-Type", "application/json")
+                .POST(jsonBody(Map.of(
+                        "clientId", properties.getAppKey(),
+                        "clientSecret", properties.getAppSecret(),
+                        "code", code.trim(),
+                        "grantType", "authorization_code")))
+                .build();
+        JsonNode tokenBody;
+        try {
+            tokenBody = readJson(exchange(tokenReq));
+        } catch (DingTalkApiException ex) {
+            throw new DingTalkApiException("DingTalk oauth2/userAccessToken call failed: "
+                    + ex.getMessage(), ex);
+        }
+        String userAccessToken = requiredText(tokenBody, "accessToken", "oauth2/userAccessToken");
+
+        JsonNode me;
+        try {
+            me = readJson(exchange(HttpRequest.newBuilder(
+                    URI.create(properties.getApiBaseUrl() + "/v1.0/contact/users/me"))
+                    .header("x-acs-dingtalk-access-token", userAccessToken)
+                    .GET()
+                    .build()));
+        } catch (DingTalkApiException ex) {
+            throw new DingTalkApiException("DingTalk contact/users/me call failed: "
+                    + ex.getMessage(), ex);
+        }
+        String unionId = textOrNull(me.path("unionId"));
+        if (unionId == null) {
+            throw new DingTalkApiException("DingTalk contact/users/me response missing unionId");
+        }
+        return new DingTalkSnsUser(
+                unionId,
+                textOrNull(me.path("openId")),
+                textOrNull(me.path("nickName"))
+        );
+    }
+
+    /**
+     * 按 unionId 查企业内 userid。绑定表存的是 userid，扫码只拿得到 unionId，需要这一步换算。
+     *
+     * <p>接口：{@code POST /topapi/user/getbyunionid}，请求体 {@code {"unionid": "..."}}，
+     * 成功时 {@code result.userid} 有值；查不到时钉钉返回 errcode 60121。
+     */
+    public String getUserIdByUnionId(String unionId) {
+        if (unionId == null || unionId.isBlank()) {
+            return null;
+        }
+        JsonNode result = legacyPost(
+                "/topapi/user/getbyunionid",
+                Map.of("unionid", unionId),
+                "getbyunionid");
+        return result == null ? null : textOrNull(result.path("userid"));
+    }
+
+    private static String signHmacSha256(String data, String secret) {
+        try {
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(
+                    secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            return java.util.Base64.getEncoder()
+                    .encodeToString(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException | java.security.InvalidKeyException ex) {
+            throw new DingTalkApiException("Failed to sign DingTalk SNS request", ex);
+        }
     }
 
     /**

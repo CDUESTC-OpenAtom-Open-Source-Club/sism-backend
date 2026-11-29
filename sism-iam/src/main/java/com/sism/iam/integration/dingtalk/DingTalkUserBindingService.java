@@ -79,6 +79,63 @@ public class DingTalkUserBindingService {
     }
 
     /**
+     * 扫码授权码 → 该钉钉号的全部绑定，按 sys_user_id 升序（一号身份排第一）。
+     *
+     * <p>与免登的区别：扫码只拿到 unionId（企业外身份），绑定表存的是企业内 userid，
+     * 所以先 {@code getbyunionid} 换 userid，再查绑定。
+     *
+     * <p>本方法**不做自动绑定**：扫码场景下用户可能根本没开通 SISM 账号或者手机号权限未开通，
+     * 自动绑定会在登录页制造"扫码后凭空出现账号"的不确定行为。原型阶段只允许已存在的绑定登录，
+     * 没有绑定直接报"尚未开通本系统账号"。若后续确认要与免登口径一致（按手机号自动绑定），
+     * 在这里改为走 {@link #autoBind} 即可，调用方无需改动。
+     */
+    @Transactional(readOnly = true)
+    public List<DingTalkUserBinding> resolveAllByQrAuthCode(String authCode) {
+        if (authCode == null || authCode.isBlank()) {
+            throw new IllegalArgumentException("扫码授权码不能为空");
+        }
+        if (!dingTalkClient.isAvailable()) {
+            throw new IllegalStateException("钉钉集成未启用");
+        }
+
+        DingTalkClient.DingTalkSnsUser snsUser;
+        try {
+            // 2026-11-29：新版 OAuth2 扫码授权码必须走 userAccessToken + users/me 换链路
+            // （旧 sns/getuserinfo_bycode 对新码报 errcode=40078，真机扫码实测）
+            snsUser = dingTalkClient.getSnsUserByQrCode(authCode.trim());
+        } catch (DingTalkApiException ex) {
+            log.warn("DingTalk oauth2 QR exchange failed: {}", ex.getMessage());
+            throw new AuthenticationException("DINGTALK_QR_AUTH_FAILED", "扫码登录失败，请刷新二维码重试");
+        }
+        if (snsUser == null || snsUser.unionId() == null || snsUser.unionId().isBlank()) {
+            throw new AuthenticationException("DINGTALK_QR_AUTH_FAILED", "扫码登录失败，请刷新二维码重试");
+        }
+
+        String dingTalkUserId;
+        try {
+            dingTalkUserId = dingTalkClient.getUserIdByUnionId(snsUser.unionId());
+        } catch (DingTalkApiException ex) {
+            log.warn("DingTalk getbyunionid failed for unionId={}: {}", snsUser.unionId(), ex.getMessage());
+            throw new AuthenticationException("DINGTALK_QR_AUTH_FAILED", "扫码登录失败，请刷新二维码重试");
+        }
+
+        // 同一企业下扫码用户的 userid 正常都能查到；查不到说明该钉钉人不在本企业通讯录内
+        List<DingTalkUserBinding> bindings = findAllByDingTalkUserId(dingTalkUserId);
+        if (bindings.isEmpty()) {
+            // 兜底：部分老绑定只有 unionId（userid 换码失败或历史数据），按 unionId 再查一次
+            bindings = bindingRepository.findAllByDingTalkUnionId(snsUser.unionId()).stream()
+                    .sorted(Comparator.comparing(DingTalkUserBinding::getSysUserId))
+                    .toList();
+        }
+        if (bindings.isEmpty()) {
+            throw new AuthenticationException(
+                    "DINGTALK_UNBOUND",
+                    "尚未开通本系统账号，请联系系统管理员开通");
+        }
+        return bindings;
+    }
+
+    /**
      * 某钉钉号的全部绑定，按 sys_user_id 升序；钉钉号为空或没有绑定返回空列表。只读，不触发自动绑定。
      */
     @Transactional(readOnly = true)

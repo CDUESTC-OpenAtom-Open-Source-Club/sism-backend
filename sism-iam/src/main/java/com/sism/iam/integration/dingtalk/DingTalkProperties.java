@@ -44,6 +44,15 @@ public class DingTalkProperties {
      */
     private String agentId = "";
 
+    /**
+     * 扫码登录回调地址（原型阶段只用于前端拼授权 URL，后端不校验）。
+     *
+     * <p>必须与钉钉开放平台「应用能力 → 登录与分享 → 回调域名」里登记的地址完全一致，
+     * 协议、域名、端口、路径都要对上，否则钉钉会拒绝回调。默认值只是占位，
+     * 真实上线前必须改成生产域名（sism.blackevil.cn），**待钉钉后台确认后校准**。
+     */
+    private String qrRedirectUri = "http://localhost:3500/login";
+
     private String oapiBaseUrl = "https://oapi.dingtalk.com";
 
     private String apiBaseUrl = "https://api.dingtalk.com";
@@ -54,6 +63,19 @@ public class DingTalkProperties {
         return enabled
                 && appKey != null && !appKey.isBlank()
                 && appSecret != null && !appSecret.isBlank();
+    }
+
+    /**
+     * 扫码登录是否可用：除基础凭证外还要有 corpId（前端拼授权 URL 用）。
+     * 回调地址留空不影响判定，前端会用当前页面地址兜底。
+     */
+    public boolean isQrLoginConfigured() {
+        return isConfigured() && corpId != null && !corpId.isBlank();
+    }
+
+    /** 扫码登录回调地址，未配置时返回空串（前端自行兜底）。 */
+    public String resolveQrRedirectUri() {
+        return qrRedirectUri == null ? "" : qrRedirectUri.trim();
     }
 
     /**

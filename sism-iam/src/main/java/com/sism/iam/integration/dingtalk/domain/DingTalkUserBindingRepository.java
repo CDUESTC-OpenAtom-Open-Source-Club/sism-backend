@@ -22,4 +22,10 @@ public interface DingTalkUserBindingRepository extends JpaRepository<DingTalkUse
     List<DingTalkUserBinding> findAllByDingTalkUserId(String dingTalkUserId);
 
     Optional<DingTalkUserBinding> findByDingTalkUnionId(String dingTalkUnionId);
+
+    /**
+     * 按 unionId 取全部绑定（扫码登录的兜底查询：userid 换算不出来时按 unionId 找）。
+     * 返回顺序不保证，排序由调用方处理。
+     */
+    List<DingTalkUserBinding> findAllByDingTalkUnionId(String dingTalkUnionId);
 }

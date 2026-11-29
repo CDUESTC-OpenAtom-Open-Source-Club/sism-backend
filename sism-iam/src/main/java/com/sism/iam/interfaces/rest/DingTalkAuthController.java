@@ -38,6 +38,15 @@ public class DingTalkAuthController {
     }
 
     /**
+     * 扫码登录请求。字段名与免登一致（authCode），但语义是钉钉回调带回的
+     * 一次性临时授权码（tmp_auth_code），不是 H5 JSAPI 免登码。
+     */
+    public record DingTalkQrLoginRequest(
+            @NotBlank(message = "扫码授权码不能为空") String authCode
+    ) {
+    }
+
+    /**
      * @param dingTalkUserId 可空。传了就与当前登录身份的钉钉号核对，不一致拒绝；不传以令牌里的账号为准
      * @param targetSysUserId 要切到的系统账号，必须与当前登录身份绑在同一个钉钉号上
      */
@@ -52,6 +61,16 @@ public class DingTalkAuthController {
     public ResponseEntity<ApiResponse<LoginResponse>> login(
             @Valid @RequestBody DingTalkLoginRequest request) {
         LoginResponse response = authService.loginByDingTalk(request.authCode());
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @PostMapping("/qr-login")
+    @Operation(summary = "钉钉扫码登录",
+            description = "电脑浏览器扫码回调带回的临时授权码换取本系统登录态；"
+                    + "成功响应与免登同构（含 identities 多身份）")
+    public ResponseEntity<ApiResponse<LoginResponse>> qrLogin(
+            @Valid @RequestBody DingTalkQrLoginRequest request) {
+        LoginResponse response = authService.loginByDingTalkQr(request.authCode());
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
@@ -79,7 +98,13 @@ public class DingTalkAuthController {
         return ResponseEntity.ok(ApiResponse.success(Map.of(
                 "enabled", dingTalkProperties.isEnabled(),
                 "configured", dingTalkProperties.isConfigured(),
-                "corpId", dingTalkProperties.getCorpId() == null ? "" : dingTalkProperties.getCorpId()
+                "corpId", dingTalkProperties.getCorpId() == null ? "" : dingTalkProperties.getCorpId(),
+                // 扫码登录（原型）：corpId 齐备即视为可用；回调地址原样下发（可能为空，前端用当前页面地址兜底）
+                "qrLoginEnabled", dingTalkProperties.isQrLoginConfigured(),
+                "qrRedirectUri", dingTalkProperties.resolveQrRedirectUri(),
+                // 应用 appKey（OAuth2 client_id，公开信息）：前端构建扫码授权参数直接用，
+                // 不再从 env 注入，避免前后端各配一份
+                "clientId", dingTalkProperties.getAppKey() == null ? "" : dingTalkProperties.getAppKey()
         )));
     }
 }

@@ -132,6 +132,9 @@ app:
     h5-base-url: ${DINGTALK_H5_BASE_URL:}
     todo-card-type-key: ${DINGTALK_TODO_CARD_TYPE_KEY:}
     agent-id: ${DINGTALK_AGENT_ID:}
+    # 扫码登录回调地址（原型占位值）：必须与钉钉开放平台「登录与分享 → 回调域名」登记的完全一致，
+    # 上线前改成生产域名并通过 DINGTALK_QR_REDIRECT_URI 注入，不要把生产地址硬编码在这里
+    qr-redirect-uri: ${DINGTALK_QR_REDIRECT_URI:http://localhost:3500/login}
 
 # JWT Configuration
 jwt:

@@ -138,6 +138,7 @@ public class SecurityConfig {
                                      "/api/v1/auth/refresh", "/api/v1/auth/health",
                                      "/api/v1/auth/password-reset/**",
                                      "/api/v1/auth/dingtalk/login",
+                                     "/api/v1/auth/dingtalk/qr-login",
                                      "/api/v1/auth/dingtalk/status").permitAll()
                     .requestMatchers("/api/v1/announcements/public", "/api/v1/announcements/public/**").permitAll()
                     // Public endpoints - Health check

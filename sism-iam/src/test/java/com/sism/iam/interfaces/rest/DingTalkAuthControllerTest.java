@@ -6,6 +6,7 @@ import com.sism.iam.application.dto.LoginResponse;
 import com.sism.iam.application.service.AuthService;
 import com.sism.iam.integration.dingtalk.DingTalkProperties;
 import com.sism.shared.application.dto.CurrentUser;
+import com.sism.shared.domain.exception.AuthenticationException;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
@@ -19,11 +20,13 @@ import org.skyscreamer.jsonassert.JSONAssert;
 import org.springframework.http.ResponseEntity;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -142,5 +145,71 @@ class DingTalkAuthControllerTest {
         assertEquals(100L, withDingTalkId.targetSysUserId());
         assertNull(withoutDingTalkId.dingTalkUserId());
         assertEquals(100L, withoutDingTalkId.targetSysUserId());
+    }
+
+    // ==================== 扫码登录入口 ====================
+
+    @Test
+    @DisplayName("扫码登录：把授权码传给服务层，原样返回登录态")
+    void qrLoginShouldDelegateToService() {
+        LoginResponse loggedIn = new LoginResponse();
+        loggedIn.setUserId(44L);
+        when(authService.loginByDingTalkQr("qr-auth-code-1")).thenReturn(loggedIn);
+
+        ResponseEntity<ApiResponse<LoginResponse>> response = controller.qrLogin(
+                new DingTalkAuthController.DingTalkQrLoginRequest("qr-auth-code-1")
+        );
+
+        assertEquals(200, response.getStatusCodeValue());
+        assertSame(loggedIn, response.getBody().getData());
+    }
+
+    @Test
+    @DisplayName("扫码登录：服务层抛 DINGTALK_UNBOUND 时原样上抛，交给全局异常处理")
+    void qrLoginShouldPropagateUnboundError() {
+        when(authService.loginByDingTalkQr("qr-auth-code-1"))
+                .thenThrow(new AuthenticationException("DINGTALK_UNBOUND", "尚未开通本系统账号，请联系系统管理员开通"));
+
+        AuthenticationException exception = assertThrows(
+                AuthenticationException.class,
+                () -> controller.qrLogin(new DingTalkAuthController.DingTalkQrLoginRequest("qr-auth-code-1"))
+        );
+
+        assertEquals("DINGTALK_UNBOUND", exception.getCode());
+    }
+
+    @Test
+    @DisplayName("扫码登录请求体校验：授权码必填")
+    void qrLoginRequestShouldRequireAuthCode() {
+        Validator validator = Validation.buildDefaultValidatorFactory().getValidator();
+
+        Set<ConstraintViolation<DingTalkAuthController.DingTalkQrLoginRequest>> blankCode =
+                validator.validate(new DingTalkAuthController.DingTalkQrLoginRequest("  "));
+
+        assertEquals(1, blankCode.size());
+        assertEquals("扫码授权码不能为空", blankCode.iterator().next().getMessage());
+        assertEquals(0, validator.validate(
+                new DingTalkAuthController.DingTalkQrLoginRequest("qr-auth-code-1")).size());
+    }
+
+    @Test
+    @DisplayName("状态接口：扫码字段按配置下发（corpId 齐备才亮）")
+    void statusShouldExposeQrLoginFields() {
+        when(dingTalkProperties.isEnabled()).thenReturn(true);
+        when(dingTalkProperties.isConfigured()).thenReturn(true);
+        when(dingTalkProperties.getCorpId()).thenReturn("ding123");
+        when(dingTalkProperties.isQrLoginConfigured()).thenReturn(true);
+        when(dingTalkProperties.resolveQrRedirectUri()).thenReturn("http://localhost:3500/login");
+        when(dingTalkProperties.getAppKey()).thenReturn("ding-app-key");
+
+        ResponseEntity<ApiResponse<Map<String, Object>>> response = controller.status();
+
+        Map<String, Object> data = response.getBody().getData();
+        assertEquals(Boolean.TRUE, data.get("enabled"));
+        assertEquals(Boolean.TRUE, data.get("configured"));
+        assertEquals(Boolean.TRUE, data.get("qrLoginEnabled"));
+        assertEquals("http://localhost:3500/login", data.get("qrRedirectUri"));
+        assertEquals("ding123", data.get("corpId"));
+        assertEquals("ding-app-key", data.get("clientId"));
     }
 }

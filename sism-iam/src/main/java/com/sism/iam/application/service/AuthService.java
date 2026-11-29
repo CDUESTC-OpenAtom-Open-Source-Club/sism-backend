@@ -118,6 +118,41 @@ public class AuthService {
     }
 
     /**
+     * 钉钉扫码登录（原型）：电脑浏览器扫码拿到的授权码换取本系统登录态。
+     *
+     * <p>与免登的差别只在换码环节——免登是钉钉容器内的 JSAPI 免登码（企业内 userid），
+     * 扫码是企业外 SNS 临时授权码（unionId → userid）。换到绑定之后的流程完全一样：
+     * 取一号身份的账号、签令牌、带出该钉钉号的全部 identities，因此多身份切换自动生效。
+     *
+     * <p>异常语义：
+     * <ul>
+     *   <li>authCode 空白 → IllegalArgumentException（400）</li>
+     *   <li>集成未启用 → IllegalStateException（400，「钉钉集成未启用」）</li>
+     *   <li>授权码无效 / 换码失败 / 钉钉接口不可用 → DINGTALK_QR_AUTH_FAILED（401）</li>
+     *   <li>该钉钉号没有绑定任何系统账号 → DINGTALK_UNBOUND（401）</li>
+     *   <li>一号身份账号被停用 → DINGTALK_UNBOUND（401）</li>
+     * </ul>
+     */
+    @Transactional
+    public LoginResponse loginByDingTalkQr(String authCode) {
+        if (authCode == null || authCode.isBlank()) {
+            throw new IllegalArgumentException("扫码授权码不能为空");
+        }
+
+        List<DingTalkUserBinding> bindings = dingTalkUserBindingService.resolveAllByQrAuthCode(authCode);
+        User user = loadActiveUser(bindings.get(0).getSysUserId());
+
+        List<String> roleCodes = userRepository.findRoleCodesByUserId(user.getId());
+        List<String> permissions = userRepository.findPermissionCodesByUserId(user.getId());
+        String accessToken = jwtTokenService.generateToken(user, roleCodes);
+        String refreshToken = jwtTokenService.generateRefreshToken(user, roleCodes);
+
+        LoginResponse response = buildLoginResponse(user, roleCodes, permissions, accessToken, refreshToken);
+        response.setIdentities(toIdentities(bindings));
+        return response;
+    }
+
+    /**
      * 钉钉多身份切换：为同一钉钉号下的另一个系统账号签发新令牌，效果等同换账号登录。
      *
      * <p>归属校验以令牌里的当前账号为准，不信请求体：当前账号必须绑在这个钉钉号上，目标账号也必须
