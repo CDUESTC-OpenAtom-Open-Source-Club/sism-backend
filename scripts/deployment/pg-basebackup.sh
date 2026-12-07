@@ -60,6 +60,10 @@ ACTION="${1:-run}"
 DATE_STAMP=$(date +%Y%m%d_%H%M%S)
 BACKUP_PATH="${BASEBACKUP_DIR}/sism_base_${DATE_STAMP}"
 CONTAINER_TMP="/tmp/sism-basebackup-${DATE_STAMP}"
+HOST_PGPASS=""
+
+# 宿主侧 pgpass 临时文件兜底清理（prepare_container_pgpass 产物；正常路径由下面函数清理）
+trap '[[ -n "$HOST_PGPASS" ]] && rm -f "$HOST_PGPASS"' EXIT
 
 # 确保备份目录存在
 ensure_backup_dir() {
@@ -86,16 +90,22 @@ check_container() {
     log_success "postgres 容器连接正常: $POSTGRES_CONTAINER"
 }
 
-# 在容器内准备 PGPASSFILE（DB_PASSWORD 非空时），结束后由 cleanup_container_tmp 清理
+# 在容器内准备 PGPASSFILE（DB_PASSWORD 非空时），结束后由 cleanup_container_tmp 清理。
+# 凭据不进容器命令行（docker exec sh -c 的整串命令对容器内 ps 可见）：宿主侧 mktemp
+# 写 PGPASSFILE 后 docker cp 进容器，宿主残留由 EXIT trap 兜底清理，容器内由
+# cleanup_container_tmp 清理。
 prepare_container_pgpass() {
     if [[ -n "$DB_PASSWORD" ]]; then
-        docker exec "$POSTGRES_CONTAINER" sh -c \
-            "printf '*:*:*:%s:%s\n' '$POSTGRES_USER' '$DB_PASSWORD' > '$CONTAINER_TMP.pgpass' && chmod 600 '$CONTAINER_TMP.pgpass'"
+        HOST_PGPASS=$(mktemp -t sism-pgpass-XXXXXX)
+        printf '*:*:*:%s:%s\n' "$POSTGRES_USER" "$DB_PASSWORD" > "$HOST_PGPASS"
+        chmod 600 "$HOST_PGPASS"
+        docker cp "$HOST_PGPASS" "$POSTGRES_CONTAINER:$CONTAINER_TMP.pgpass"
     fi
 }
 
 cleanup_container_tmp() {
-    docker exec "$POSTGRES_CONTAINER" sh -c "rm -rf '$CONTAINER_TMP' '$CONTAINER_TMP.pgpass'" > /dev/null 2>&1 || true
+    # 参数列表形式执行容器内 rm，不把路径拼进 sh -c 字符串（消除注入面）
+    docker exec "$POSTGRES_CONTAINER" rm -rf "$CONTAINER_TMP" "$CONTAINER_TMP.pgpass" > /dev/null 2>&1 || true
 }
 
 # 执行物理基础备份：容器内 pg_basebackup -X stream -> docker cp 到宿主
