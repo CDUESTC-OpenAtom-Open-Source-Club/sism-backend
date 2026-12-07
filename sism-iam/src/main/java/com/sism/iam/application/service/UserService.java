@@ -12,6 +12,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
@@ -48,6 +49,8 @@ public class UserService {
         if (userRepository.findByUsername(username).isPresent()) {
             throw new IllegalArgumentException("Username already exists");
         }
+        // 等保批次3a：管理员创建账号属设置密码路径，同样走完整密码策略（登录不校验）
+        PasswordPolicy.validateLength(password);
 
         User user = new User();
         user.setUsername(username);
@@ -57,6 +60,9 @@ public class UserService {
         user.setOrgId(orgId);
         user.setIsActive(true);
         user.setRoles(resolveRoles(roleCodes));
+        // 等保批次3a：初始密码起算有效期
+        user.setPasswordChangedAt(LocalDateTime.now());
+        user.setMustChangePassword(false);
 
         User saved = userRepository.save(user);
         securityAuditRecorder.recordManagementAction("CREATE", "USER", saved.getId(),

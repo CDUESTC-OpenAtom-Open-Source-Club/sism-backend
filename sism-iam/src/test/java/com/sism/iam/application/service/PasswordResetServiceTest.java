@@ -5,6 +5,7 @@ import com.sism.iam.domain.user.PasswordResetToken;
 import com.sism.iam.domain.user.PasswordResetTokenRepository;
 import com.sism.iam.domain.user.User;
 import com.sism.iam.domain.user.UserRepository;
+import com.sism.shared.audit.SecurityAuditRecorder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,8 @@ import java.time.LocalDateTime;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -40,6 +43,9 @@ class PasswordResetServiceTest {
 
     @Mock
     private EmailService emailService;
+
+    @Mock
+    private SecurityAuditRecorder securityAuditRecorder;
 
     @InjectMocks
     private PasswordResetService passwordResetService;
@@ -140,15 +146,43 @@ class PasswordResetServiceTest {
                 .thenReturn(Optional.of(token));
         when(userRepository.findById(7L)).thenReturn(Optional.of(user));
         when(userRepository.save(user)).thenReturn(user);
-        when(passwordEncoder.encode("new-pass-123")).thenReturn("encoded");
+        when(passwordEncoder.encode("N3w-Pass!")).thenReturn("encoded");
 
-        passwordResetService.resetPassword("user@example.com", "123456", "new-pass-123", "127.0.0.1", "JUnit");
+        passwordResetService.resetPassword("user@example.com", "123456", "N3w-Pass!", "127.0.0.1", "JUnit");
 
         assertEquals("encoded", user.getPassword());
         assertEquals(3L, user.getTokenVersion());
         verify(userRepository).save(user);
         verify(passwordResetTokenRepository).markAllTokensUsedForUser(7L);
         verify(emailService).sendPasswordResetSuccessNotification(any(), any());
+    }
+
+    @Test
+    @DisplayName("resetPassword should flag must_change_password and refresh password age (等保批次3a)")
+    void resetPasswordShouldFlagMustChangePassword() {
+        PasswordResetToken token = new PasswordResetToken();
+        token.setUserId(7L);
+        token.setToken("123456");
+        token.setFailedAttempts(0);
+        token.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+
+        User user = new User();
+        user.setId(7L);
+        user.setTokenVersion(2L);
+
+        when(passwordResetTokenRepository.findLatestActiveByEmail(any(), any()))
+                .thenReturn(Optional.of(token));
+        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userRepository.save(user)).thenReturn(user);
+        when(passwordEncoder.encode("N3w-Pass!")).thenReturn("encoded");
+
+        java.time.LocalDateTime before = java.time.LocalDateTime.now();
+        passwordResetService.resetPassword("user@example.com", "123456", "N3w-Pass!", "127.0.0.1", "JUnit");
+
+        assertEquals(Boolean.TRUE, user.getMustChangePassword());
+        assertNotNull(user.getPasswordChangedAt());
+        assertFalse(user.getPasswordChangedAt().isBefore(before));
+        verify(securityAuditRecorder).recordPasswordChange(7L, "reset");
     }
 
     @Test
@@ -165,7 +199,7 @@ class PasswordResetServiceTest {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> passwordResetService.resetPassword("user@example.com", "000000", "new-pass-123", "127.0.0.1", "JUnit")
+                () -> passwordResetService.resetPassword("user@example.com", "000000", "N3w-Pass!", "127.0.0.1", "JUnit")
         );
 
         assertEquals(5, token.getFailedAttempts());

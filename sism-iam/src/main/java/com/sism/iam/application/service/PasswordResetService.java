@@ -5,6 +5,7 @@ import com.sism.iam.domain.user.PasswordResetToken;
 import com.sism.iam.domain.user.PasswordResetTokenRepository;
 import com.sism.iam.domain.user.User;
 import com.sism.iam.domain.user.UserRepository;
+import com.sism.shared.audit.SecurityAuditRecorder;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +29,8 @@ public class PasswordResetService {
     private final PasswordResetTokenRepository passwordResetTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final EmailService emailService;
+    /** 等保安全审计（批次3a）：重置密码成功落 audit_log（旁路，失败不阻断） */
+    private final SecurityAuditRecorder securityAuditRecorder;
 
     @Value("${auth.password-reset.code-expiration-seconds:600}")
     private long codeExpirationSeconds;
@@ -124,8 +127,13 @@ public class PasswordResetService {
                 .orElseThrow(() -> new IllegalArgumentException("用户不存在"));
         user.setPassword(passwordEncoder.encode(newPassword));
         user.setTokenVersion(user.getTokenVersion() == null ? 1L : user.getTokenVersion() + 1L);
+        // 等保批次3a：重置密码起算新有效期；验证码经邮箱渠道下发，视同临时口令，
+        // 置 must_change_password 要求下次登录后再改一次（改密成功后清除）
+        user.setPasswordChangedAt(LocalDateTime.now());
+        user.setMustChangePassword(true);
         user.setUpdatedAt(LocalDateTime.now());
         user = userRepository.save(user);
+        securityAuditRecorder.recordPasswordChange(user.getId(), "reset");
 
         token.setUsed(true);
         token.setFailedAttempts(0);

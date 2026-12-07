@@ -14,6 +14,7 @@ import com.sism.shared.audit.SecurityAuditRecorder;
 import com.sism.shared.domain.exception.AuthenticationException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,6 +47,13 @@ public class AuthService {
     private final SecurityAuditRecorder securityAuditRecorder;
 
     /**
+     * 等保批次3a：密码最长使用天数（application.yml password.max-age-days，默认 90）。
+     * 超期登录不发业务令牌，改发改密专用短令牌引导强制改密；<=0 表示停用过期检查。
+     */
+    @Value("${password.max-age-days:90}")
+    private int passwordMaxAgeDays;
+
+    /**
      * 用户登录
      */
     @Transactional(readOnly = true)
@@ -63,7 +71,9 @@ public class AuthService {
 
         User user = findUserByAccount(account)
                 .orElseThrow(() -> {
-                    // 等保安全审计：账号不存在的失败尝试，entity_id=0、actor 置空（约定见 V109）
+                    // 等保批次3a：账号不存在的失败尝试也计数（DB 无行可写，服务内部走内存兜底）；
+                    // 等保安全审计：entity_id=0、actor 置空（约定见 V109）
+                    loginAttemptService.recordFailure(account, clientKey);
                     securityAuditRecorder.recordLoginFailure(null, account, "INVALID_CREDENTIALS");
                     return new AuthenticationException("INVALID_CREDENTIALS", "用户名或密码错误");
                 });
@@ -81,6 +91,19 @@ public class AuthService {
 
         loginAttemptService.recordSuccess(account, clientKey);
         securityAuditRecorder.recordLoginSuccess(user.getId(), account);
+
+        // 等保批次3a：密码已过期或被标记 must_change_password → 不发业务令牌，
+        // 改发改密专用短令牌，登录响应 200 返回 {forcePasswordChange:true, changePasswordToken:...}
+        if (requirePasswordChange(user)) {
+            LoginResponse forced = new LoginResponse();
+            forced.setUserId(user.getId());
+            forced.setUsername(user.getUsername());
+            forced.setRealName(user.getRealName());
+            forced.setForcePasswordChange(true);
+            forced.setChangePasswordToken(jwtTokenService.generateChangePasswordToken(user));
+            forced.setExpiresIn(jwtTokenService.getChangeTokenExpirationSeconds());
+            return forced;
+        }
 
         List<String> roleCodes = userRepository.findRoleCodesByUserId(user.getId());
         List<String> permissions = userRepository.findPermissionCodesByUserId(user.getId());
@@ -101,6 +124,67 @@ public class AuthService {
         );
         fillIdentitiesIfBound(user.getId(), response);
         return response;
+    }
+
+    /**
+     * 强制改密（等保批次3a）：只接受改密专用短令牌（scope=password-change），业务令牌
+     * 与 refresh 令牌一律拒绝。改密成功后清除 must_change_password、刷新
+     * password_changed_at、递增 tokenVersion（旧令牌全部失效）、拉黑改密令牌、
+     * 落审计（UPDATE/USER，reason=password-change type=force-change），并签发正常业务令牌。
+     */
+    @Transactional
+    public LoginResponse forceChangePassword(String changePasswordToken, String newPassword) {
+        Long userId;
+        try {
+            userId = jwtTokenService.validateChangePasswordToken(changePasswordToken);
+        } catch (IllegalArgumentException e) {
+            throw new AuthenticationException("AUTHENTICATION_FAILED", "改密令牌无效或已过期，请重新登录");
+        }
+
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new AuthenticationException("AUTHENTICATION_FAILED", "改密令牌无效或已过期，请重新登录"));
+        if (!user.getIsActive()) {
+            throw new AuthenticationException("USER_DISABLED", "账号已被禁用，请联系管理员");
+        }
+        PasswordPolicy.validateLength(newPassword);
+
+        user.setPassword(passwordEncoder.encode(newPassword));
+        user.setMustChangePassword(false);
+        user.setPasswordChangedAt(LocalDateTime.now());
+        user.setTokenVersion(user.getTokenVersion() == null ? 1L : user.getTokenVersion() + 1L);
+        user.setUpdatedAt(LocalDateTime.now());
+        user = userRepository.save(user);
+
+        jwtTokenService.blacklistToken(changePasswordToken);
+        securityAuditRecorder.recordPasswordChange(user.getId(), "force-change");
+
+        List<String> roleCodes = userRepository.findRoleCodesByUserId(user.getId());
+        List<String> permissions = userRepository.findPermissionCodesByUserId(user.getId());
+        String accessToken = jwtTokenService.generateToken(user, roleCodes);
+        String refreshToken = jwtTokenService.generateRefreshToken(user, roleCodes);
+
+        LoginResponse response = buildLoginResponse(user, roleCodes, permissions, accessToken, refreshToken);
+        fillIdentitiesIfBound(user.getId(), response);
+        return response;
+    }
+
+    /**
+     * 等保批次3a：密码是否需要强制修改。must_change_password 标记优先；
+     * 其次按 password.max-age-days 检查 password_changed_at（<=0 停用检查；
+     * 时间为空的异常存量数据不强制——V110 已回填，正常不会出现）。
+     */
+    private boolean requirePasswordChange(User user) {
+        if (Boolean.TRUE.equals(user.getMustChangePassword())) {
+            return true;
+        }
+        if (passwordMaxAgeDays <= 0) {
+            return false;
+        }
+        LocalDateTime changedAt = user.getPasswordChangedAt();
+        if (changedAt == null) {
+            return false;
+        }
+        return changedAt.plusDays(passwordMaxAgeDays).isBefore(LocalDateTime.now());
     }
 
     /**
@@ -228,11 +312,17 @@ public class AuthService {
             throw new IllegalArgumentException("用户名已存在");
         }
 
+        // 等保批次3a：注册设置密码走完整密码策略（8-20 位 + 四类字符至少三类），登录不校验
+        PasswordPolicy.validateLength(password);
+
         User user = new User();
         user.setUsername(username);
         user.setPassword(passwordEncoder.encode(password));
         user.setRealName(realName);
         user.setIsActive(true);
+        // 等保批次3a：新密码起算有效期，注册即可正常登录（无需强制改密）
+        user.setPasswordChangedAt(LocalDateTime.now());
+        user.setMustChangePassword(false);
 
         return userRepository.save(user);
     }

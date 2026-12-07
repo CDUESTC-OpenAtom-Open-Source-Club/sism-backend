@@ -82,4 +82,27 @@ class SecurityConfigTest {
         verify(filterChain).doFilter(request, response);
         SecurityContextHolder.clearContext();
     }
+
+    @Test
+    @DisplayName("Should reject password-change scope token on business endpoints")
+    void shouldRejectPasswordChangeScopeTokenOnBusinessEndpoints() throws Exception {
+        SecurityContextHolder.clearContext();
+        SecurityConfig config = new SecurityConfig();
+        OncePerRequestFilter filter = config.jwtAuthenticationFilter(jwtTokenService);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        // 等保批次3a：改密专用令牌（scope=password-change）不是业务令牌，
+        // JWT 过滤器（validateToken 返回 false）不得为其建立认证上下文
+        request.addHeader("Authorization", "Bearer change-scope-token");
+        request.setRequestURI("/api/v1/tasks");
+
+        when(jwtTokenService.validateToken("change-scope-token")).thenReturn(false);
+
+        filter.doFilter(request, response, filterChain);
+
+        verify(jwtTokenService, never()).extractUsername("change-scope-token");
+        org.junit.jupiter.api.Assertions.assertNull(SecurityContextHolder.getContext().getAuthentication());
+        verify(filterChain).doFilter(request, response);
+        SecurityContextHolder.clearContext();
+    }
 }

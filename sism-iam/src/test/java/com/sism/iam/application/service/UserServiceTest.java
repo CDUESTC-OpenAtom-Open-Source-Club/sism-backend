@@ -63,9 +63,9 @@ class UserServiceTest {
 
         when(userRepository.save(any(User.class)))
                 .thenReturn(mockUser);
-        when(passwordEncoder.encode("password")).thenReturn("encodedPassword");
+        when(passwordEncoder.encode("Str0ng!Pass")).thenReturn("encodedPassword");
 
-        User created = userService.createUser("john_doe", "password", "John Doe", "john@example.com", "13800138000", 10L, List.of());
+        User created = userService.createUser("john_doe", "Str0ng!Pass", "John Doe", "john@example.com", "13800138000", 10L, List.of());
 
         assertNotNull(created);
         assertEquals("john_doe", created.getUsername());
@@ -225,11 +225,11 @@ class UserServiceTest {
 
         when(userRepository.save(any(User.class)))
                 .thenReturn(mockUser);
-        when(passwordEncoder.encode("password")).thenReturn("encodedPassword");
+        when(passwordEncoder.encode("Str0ng!Pass")).thenReturn("encodedPassword");
 
         User created = userService.createUser(
                 "john_doe",
-                "password",
+                "Str0ng!Pass",
                 "John Doe",
                 "john@example.com",
                 "13800138000",
@@ -253,11 +253,11 @@ class UserServiceTest {
 
         when(userRepository.save(any(User.class)))
                 .thenReturn(mockUser);
-        when(passwordEncoder.encode("password")).thenReturn("encodedPassword");
+        when(passwordEncoder.encode("Str0ng!Pass")).thenReturn("encodedPassword");
 
         User created = userService.createUser(
                 "jane_doe",
-                "password",
+                "Str0ng!Pass",
                 "Jane Doe",
                 null,
                 null,
@@ -285,11 +285,11 @@ class UserServiceTest {
                 .thenReturn(Optional.of(adminRole));
         when(userRepository.save(any(User.class)))
                 .thenReturn(mockUser);
-        when(passwordEncoder.encode("password")).thenReturn("encodedPassword");
+        when(passwordEncoder.encode("Str0ng!Pass")).thenReturn("encodedPassword");
 
         User created = userService.createUser(
                 "admin_user",
-                "password",
+                "Str0ng!Pass",
                 "Admin User",
                 "admin@example.com",
                 "13800138000",
@@ -306,7 +306,7 @@ class UserServiceTest {
     void shouldRejectUserCreationWhenUsernameIsTooShort() {
         IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
-                () -> userService.createUser("ab", "password", "John Doe", null, null, 10L, List.of())
+                () -> userService.createUser("ab", "Str0ng!Pass", "John Doe", null, null, 10L, List.of())
         );
 
         assertEquals("用户名长度需为3-20个字符", exception.getMessage());
@@ -318,7 +318,7 @@ class UserServiceTest {
     void shouldRejectUserCreationWhenUsernameContainsInvalidCharacters() {
         IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
-                () -> userService.createUser("john-doe", "password", "John Doe", null, null, 10L, List.of())
+                () -> userService.createUser("john-doe", "Str0ng!Pass", "John Doe", null, null, 10L, List.of())
         );
 
         assertEquals("用户名只能包含字母、数字和下划线", exception.getMessage());

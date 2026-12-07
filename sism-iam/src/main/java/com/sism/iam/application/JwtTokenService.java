@@ -25,11 +25,19 @@ public class JwtTokenService {
     @Value("${app.jwt.secret:${jwt.secret:}}")
     private String secret;
 
-    @Value("${jwt.expiration:86400000}")
+    /** 等保会话管理（批次3a）：access 短时效，默认 4 小时（refresh 7 天不变，无感续期）。 */
+    @Value("${jwt.expiration:14400000}")
     private Long expiration;
 
     @Value("${jwt.refresh-expiration:604800000}")
     private Long refreshExpiration;
+
+    /** 等保批次3a：改密专用短令牌时效，默认 2 小时。 */
+    @Value("${password.change-token-expiration-ms:7200000}")
+    private Long changeTokenExpiration;
+
+    /** 改密专用令牌的 scope 声明值；业务 JWT 过滤器据此拒绝该类令牌访问业务接口。 */
+    public static final String SCOPE_PASSWORD_CHANGE = "password-change";
 
     private final TokenBlacklistService tokenBlacklistService;
     private final UserRepository userRepository;
@@ -84,12 +92,81 @@ public class JwtTokenService {
                 .compact();
     }
 
+    /**
+     * 等保批次3a：改密专用短令牌。密码过期或被标记 must_change_password 的用户登录时
+     * 不发业务令牌，改发本令牌（scope=password-change，默认 2 小时），只能用于
+     * POST /api/v1/auth/force-change-password；业务 JWT 过滤器拒绝该 scope。
+     */
+    public String generateChangePasswordToken(User user) {
+        Map<String, Object> claims = new HashMap<>();
+        claims.put("userId", user.getId());
+        claims.put("username", user.getUsername());
+        claims.put("orgId", user.getOrgId());
+        claims.put("tokenVersion", normalizeTokenVersion(user));
+        claims.put("scope", SCOPE_PASSWORD_CHANGE);
+
+        return Jwts.builder()
+                .claims(claims)
+                .subject(user.getUsername())
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + changeTokenExpiration))
+                .signWith(getSigningKey())
+                .compact();
+    }
+
+    /**
+     * 改密专用令牌校验（仅供 force-change-password 流程使用）：签名/有效期/黑名单/
+     * tokenVersion 全过，且 scope 必须为 password-change；通过返回 userId。
+     * 业务令牌（无该 scope）与 refresh 令牌一律拒绝。
+     */
+    public Long validateChangePasswordToken(String token) {
+        Claims claims;
+        try {
+            claims = extractClaims(token);
+        } catch (JwtException | IllegalArgumentException e) {
+            throw new IllegalArgumentException("改密令牌无效或已过期", e);
+        }
+        if (!SCOPE_PASSWORD_CHANGE.equals(claims.get("scope", String.class))) {
+            throw new IllegalArgumentException("改密令牌无效或已过期");
+        }
+        if (isBlacklisted(token)) {
+            throw new IllegalArgumentException("改密令牌无效或已过期");
+        }
+        Long tokenVersion = claims.get("tokenVersion", Long.class);
+        long expectedVersion = tokenVersion == null ? 0L : tokenVersion;
+        String username = claims.getSubject();
+        if (userRepository != null) {
+            if (username == null || username.isBlank()) {
+                throw new IllegalArgumentException("改密令牌无效或已过期");
+            }
+            if (userRepository.findByUsername(username)
+                    .map(user -> normalizeTokenVersion(user) != expectedVersion)
+                    .orElse(true)) {
+                throw new IllegalArgumentException("改密令牌无效或已过期");
+            }
+        }
+        Long userId = claims.get("userId", Long.class);
+        if (userId == null) {
+            throw new IllegalArgumentException("改密令牌无效或已过期");
+        }
+        return userId;
+    }
+
+    public long getChangeTokenExpirationSeconds() {
+        return changeTokenExpiration / 1000;
+    }
+
     public String extractUsername(String token) {
         return extractClaims(token).getSubject();
     }
 
     public boolean validateToken(String token) {
         try {
+            // 等保批次3a：改密专用令牌不是业务令牌，JWT 过滤器（走本方法）必须拒绝，
+            // 防止用它访问任何业务接口；它只被 force-change-password 流程消费。
+            if (SCOPE_PASSWORD_CHANGE.equals(extractClaims(token).get("scope", String.class))) {
+                return false;
+            }
             return !isTokenExpired(token) && !isBlacklisted(token) && isTokenVersionCurrent(token);
         } catch (Exception e) {
             return false;

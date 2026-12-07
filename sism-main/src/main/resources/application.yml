@@ -139,7 +139,8 @@ app:
 # JWT Configuration
 jwt:
   secret: ${JWT_SECRET}
-  expiration: 86400000
+  # 等保会话管理：access 短时效（原 86400000/24h 缩至 4h）+ refresh 无感续期（refresh 7d 不变）
+  expiration: 14400000
 
 auth:
   login:
@@ -152,6 +153,14 @@ auth:
     ip-hourly-limit: ${AUTH_PASSWORD_RESET_IP_HOURLY_LIMIT:20}
     max-failed-attempts: ${AUTH_PASSWORD_RESET_MAX_FAILED_ATTEMPTS:5}
     lock-duration-seconds: ${AUTH_PASSWORD_RESET_LOCK_DURATION_SECONDS:1800}
+
+# 等保身份鉴别（批次3a）：密码有效期与改密专用令牌
+password:
+  # 密码最长使用天数，超期登录强制改密（不发业务 token）；存量账号自 V110 迁移执行日起算。
+  # 设为 0 或负数可停用过期检查。
+  max-age-days: ${PASSWORD_MAX_AGE_DAYS:90}
+  # 改密专用短令牌时效（密码过期/must_change_password 登录时发放，2 小时）
+  change-token-expiration-ms: ${PASSWORD_CHANGE_TOKEN_EXPIRATION_MS:7200000}
 
 # WebSocket Configuration
 websocket:

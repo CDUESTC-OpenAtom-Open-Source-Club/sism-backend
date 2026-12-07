@@ -2,6 +2,7 @@ package com.sism.iam.application.service;
 
 import com.sism.iam.domain.user.User;
 import com.sism.iam.domain.user.UserRepository;
+import com.sism.shared.audit.SecurityAuditRecorder;
 import com.sism.shared.domain.exception.AuthorizationException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.Cacheable;
@@ -22,6 +23,8 @@ public class UserProfileService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    /** 等保安全审计（批次3a）：自助改密成功落 audit_log（旁路，失败不阻断） */
+    private final SecurityAuditRecorder securityAuditRecorder;
 
     @Cacheable(cacheNames = "currentUserSummary", cacheManager = "applicationCacheManager", key = "#userId", sync = true)
     public User findCurrentUserById(Long userId) {
@@ -69,8 +72,13 @@ public class UserProfileService {
 
         user.setPassword(passwordEncoder.encode(newPassword));
         user.setTokenVersion(user.getTokenVersion() == null ? 1L : user.getTokenVersion() + 1L);
+        // 等保批次3a：改密起算新有效期，同时清除强制改密标记（如邮箱重置密码后所置）
+        user.setPasswordChangedAt(LocalDateTime.now());
+        user.setMustChangePassword(false);
         user.setUpdatedAt(LocalDateTime.now());
-        return userRepository.save(user);
+        User saved = userRepository.save(user);
+        securityAuditRecorder.recordPasswordChange(saved.getId(), "change");
+        return saved;
     }
 
     @Transactional

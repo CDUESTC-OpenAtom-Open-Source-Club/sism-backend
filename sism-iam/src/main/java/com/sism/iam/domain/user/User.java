@@ -58,6 +58,27 @@ public class User extends AggregateRoot<Long> {
     @Column(name = "is_demo", nullable = false)
     private Boolean isDemo = false;
 
+    /**
+     * 等保批次3a：密码最后一次设置/修改时间。超过 password.max-age-days（默认 90 天）
+     * 登录时强制改密；存量行为 V110 迁移执行日，新用户注册/改密/重置时刷新。
+     * 列带 DEFAULT CURRENT_TIMESTAMP（V110）：种子等裸 SQL INSERT 不经 JPA 也能取到
+     * 当前时间，NULL 会被登录判定视同过期误触发强制改密。
+     */
+    @Column(name = "password_changed_at")
+    private LocalDateTime passwordChangedAt;
+
+    /** 等保批次3a：下次登录必须改密（邮箱验证码重置密码后置 true，改密成功后清除）。 */
+    @Column(name = "must_change_password")
+    private Boolean mustChangePassword = false;
+
+    /** 等保批次3a：连续登录失败次数（DB 落库，达阈值触发锁定；成功登录清零）。 */
+    @Column(name = "failed_login_attempts")
+    private Integer failedLoginAttempts;
+
+    /** 等保批次3a：登录锁定截止时间；到期自动恢复。 */
+    @Column(name = "locked_until")
+    private LocalDateTime lockedUntil;
+
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable(
         name = "sys_user_role",

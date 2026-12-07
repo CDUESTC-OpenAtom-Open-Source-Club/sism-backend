@@ -133,9 +133,13 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> {
                 auth
                     // Public endpoints - Authentication
+                    // force-change-password（等保批次3a）：端点本体公开，凭改密专用短令牌
+                    // （scope=password-change）在 AuthService 内强校验；业务 JWT 过滤器
+                    // 拒绝该 scope，业务令牌传进来也过不了 validateChangePasswordToken。
                     .requestMatchers("/api/v1/auth/login", "/api/v1/auth/register",
                                      "/api/v1/auth/validate", "/api/v1/auth/logout",
                                      "/api/v1/auth/refresh", "/api/v1/auth/health",
+                                     "/api/v1/auth/force-change-password",
                                      "/api/v1/auth/password-reset/**",
                                      "/api/v1/auth/dingtalk/login",
                                      "/api/v1/auth/dingtalk/qr-login",

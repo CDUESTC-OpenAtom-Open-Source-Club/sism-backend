@@ -1,5 +1,6 @@
 package com.sism.iam.interfaces.rest;
 
+import com.sism.iam.application.dto.ForceChangePasswordRequest;
 import com.sism.iam.application.dto.PasswordResetConfirmRequest;
 import com.sism.iam.application.dto.PasswordResetRequest;
 import com.sism.iam.application.dto.PasswordResetVerifyRequest;
@@ -63,6 +64,25 @@ public class AuthController {
     public ResponseEntity<ApiResponse<LoginResponse>> login(@Valid @RequestBody LoginRequest request) {
         LoginResponse response = authService.login(request);
         return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    /**
+     * 强制改密（等保批次3a）：密码过期或被标记 must_change_password 的用户登录时拿到
+     * 改密专用短令牌（forcePasswordChange=true + changePasswordToken），凭该令牌在此完成改密，
+     * 成功后直接返回正常业务令牌。只接受 scope=password-change 的令牌，业务令牌一律拒绝。
+     */
+    @PostMapping("/force-change-password")
+    @Operation(summary = "强制改密（凭改密专用令牌）")
+    public ResponseEntity<ApiResponse<LoginResponse>> forceChangePassword(
+            @Valid @RequestBody ForceChangePasswordRequest request) {
+        try {
+            LoginResponse response = authService.forceChangePassword(
+                    request.getChangePasswordToken(), request.getNewPassword());
+            return ResponseEntity.ok(ApiResponse.success(response));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(ApiResponse.error(1001, ex.getMessage()));
+        }
     }
 
     @PutMapping("/users/me/contact")
