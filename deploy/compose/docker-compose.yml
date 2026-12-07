@@ -8,8 +8,22 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    # 2026-12-06（等保数据备份恢复）：开启 WAL 持续归档，archive_command 把已写满的
+    # WAL 段复制到本容器 /archive（对应具名卷 pg_wal_archive），再由
+    # scripts/deployment/backup-wal-sync.sh 周期同步到异地。WAL 归档是实例级配置，
+    # 该容器内的 sism_prod / sism_demo 两库天然都被覆盖。
+    # 注意：修改 command 需要重建 postgres 容器（docker compose up -d 时会自动重建，
+    # 秒级闪断），且历史数据目录首次以 archive_mode=on 启动后会触发一次服务重启
+    # （postgres 官方镜像行为），均请在低峰窗口执行。
+    command:
+      - postgres
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=test ! -f /archive/%f && cp %p /archive/%f
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - pg_wal_archive:/archive
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
@@ -93,6 +107,7 @@ services:
 
 volumes:
   postgres_data:
+  pg_wal_archive:
   backend_uploads:
   backend_exports:
   backend_logs:
