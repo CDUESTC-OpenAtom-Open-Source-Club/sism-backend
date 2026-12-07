@@ -163,6 +163,90 @@ docker compose -f docker-compose.external-db.yml up -d
 docker compose -f docker-compose.external-db.yml ps
 ```
 
+## Backup and Recovery
+
+The stack keeps three backup layers so that the production database and the
+non-database files both satisfy the backup requirements (daily full local
+backup, near-real-time off-site WAL shipping, and a warm restore path that has
+been rehearsed):
+
+| Layer | Script | Cadence (cron, server local time) | Retention | Off-site |
+| --- | --- | --- | --- | --- |
+| Database logical backup | `scripts/deployment/backup-database.sh` | daily `0 2 * * *` | 30 days | `S3_BUCKET` / `REMOTE_HOST`+`REMOTE_PATH` / `RSYNC_DEST` |
+| Attachment and export volumes | `scripts/deployment/backup-files.sh` | daily `30 2 * * *` | 30 days | `REMOTE_BACKUP_RSYNC_DEST` or `REMOTE_BACKUP_HOST`+`REMOTE_BACKUP_PATH` |
+| WAL archive shipping | `scripts/deployment/backup-wal-sync.sh` | every 5 minutes `*/5 * * * *` | 7 days local | same `REMOTE_BACKUP_*` variables |
+| Physical base backup | `scripts/deployment/pg-basebackup.sh` | weekly Sunday `0 3 * * 0` | 30 days | same `REMOTE_BACKUP_*` variables |
+| PITR restore drill | `scripts/deployment/restore-wal-pitr.sh` | on demand / quarterly drill | n/a | n/a |
+
+Script purposes:
+
+- `backup-database.sh`: `pg_dump` full backup of both databases served by the
+  postgres container (`sism_prod`, `sism_demo`); installs its own cron via
+  `./backup-database.sh cron`.
+- `backup-files.sh`: packs the `backend_uploads` and `backend_exports` named
+  volumes into `tar.gz` archives under `/var/backups/sism/files` and ships them
+  off-site; `./backup-files.sh cron` installs the daily job.
+- `backup-wal-sync.sh`: ships not-yet-synced WAL segments from the
+  `pg_wal_archive` volume to the off-site target and prunes local segments that
+  are confirmed synced and older than `WAL_RETENTION_DAYS` (default 7). Segments
+  that were never synced are kept and reported, so the PITR chain is never
+  broken silently. `./backup-wal-sync.sh cron` installs the 5-minute job.
+- `pg-basebackup.sh`: runs `pg_basebackup -X stream` inside the postgres
+  container and copies the result to `/var/backups/sism/basebackup` with a
+  date-stamped directory; this is the base for point-in-time recovery.
+- `restore-wal-pitr.sh`: restores a base backup plus archived WAL into a
+  standalone container to a target time (`--target-time`) or to the end of the
+  archive (`--latest`). It never writes to the production `postgres_data`
+  volume.
+
+The postgres service in `docker-compose.yml` runs with
+`archive_mode=on` and ships WAL segments to the `pg_wal_archive` named volume
+(mounted at `/archive`). WAL archiving is an instance-level setting, so both
+`sism_prod` and `sism_demo` are covered by the same archive stream.
+
+### Point-in-time recovery drill steps
+
+1. Pick a base backup directory and the WAL archive directory:
+
+```bash
+BASE=/var/backups/sism/basebackup/sism_base_<date>
+WAL_ARCHIVE="$(docker volume inspect --format '{{.Mountpoint}}' production_pg_wal_archive)"
+```
+
+2. Run the restore into a standalone container (asks for confirmation unless
+   `--yes` is given). Adjust `RESTORE_SUPERUSER` to the cluster superuser
+   (`POSTGRES_USER` in `.env`) and `RESTORE_PORT` if port 15434 is taken:
+
+```bash
+RESTORE_SUPERUSER="$POSTGRES_USER" \
+scripts/deployment/restore-wal-pitr.sh \
+  --basebackup "$BASE" \
+  --archive "$WAL_ARCHIVE" \
+  --target-time "2026-12-06 10:00:00+08"
+```
+
+3. Verify the recovered data through `127.0.0.1:15434`, record the measured
+   recovery time (the script prints the elapsed time as the drill RTO), then
+   remove the container:
+
+```bash
+docker exec -it sism-pitr-restore psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c '\dt'
+docker rm -f sism-pitr-restore
+```
+
+Recovery targets: `RPO` is about one WAL segment delay (minutes) while
+`backup-wal-sync.sh` runs every 5 minutes; `RTO` is dominated by base-backup
+copy plus WAL replay and must be recorded from drill runs, not estimated. The
+formal backup and recovery plan lives in `docs/备份与恢复方案.md`.
+
+### Applying the WAL archive change
+
+Enabling `archive_mode` requires recreating the postgres container (a short
+blip, seconds): `docker compose up -d` recreates it when the compose file
+changes. Run this in a low-traffic window. The first start with
+`archive_mode=on` on an existing data directory restarts the server once more
+(official postgres image behavior) before it stays up.
+
 ## Notes
 
 - Production deployment defaults to the compose-managed PostgreSQL container.
