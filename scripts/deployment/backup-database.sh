@@ -50,6 +50,10 @@ BACKUP_DIR="${BACKUP_DIR:-/var/backups/sism}"
 BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
 LOG_FILE="${LOG_FILE:-/var/log/sism/backup.log}"
 
+# 日志目录自建：LOG_FILE 父目录不存在时 2>> 重定向直接失败，整条备份命令不会执行
+# （2026-12-07 生产实测踩坑：/var/log/sism 不存在 → pg_dump 管道空转 → 产出 20 字节空 gzip）
+mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
+
 # 备份类型
 BACKUP_TYPE="${1:-full}"
 DATE_STAMP=$(date +%Y%m%d_%H%M%S)

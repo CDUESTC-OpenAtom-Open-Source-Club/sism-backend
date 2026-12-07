@@ -247,6 +247,13 @@ changes. Run this in a low-traffic window. The first start with
 `archive_mode=on` on an existing data directory restarts the server once more
 (official postgres image behavior) before it stays up.
 
+The `pg_wal_archive` named volume is created root-owned; the archiver process
+runs as the postgres user (uid 70 in the alpine image) and cannot write to it
+until ownership is fixed once: `docker exec production-postgres-1 chown 70:70
+/archive` (volume contents persist, so this is a one-time step per volume;
+verified live on production 2026-12-07 — without it `pg_stat_archiver` shows
+failed_count rising with archived_count stuck at 0).
+
 ## Notes
 
 - Syslog forwarding (`SYSLOG_HOST` / `SYSLOG_PORT` in `.env`): set `SYSLOG_HOST`
