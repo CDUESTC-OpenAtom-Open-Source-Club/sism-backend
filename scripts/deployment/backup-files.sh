@@ -66,7 +66,7 @@ ensure_backup_dir() {
     fi
 }
 
-# 打包单个卷: docker run --rm 挂卷进 alpine，tar 流到宿主文件
+# 打包单个卷: docker run --rm 挂卷进辅助镜像，tar 流到宿主文件
 backup_volume() {
     local volume=$1
     local target="${BACKUP_DIR}/sism_${volume}_${DATE_STAMP}.tar.gz"
@@ -79,7 +79,10 @@ backup_volume() {
 
     log_info "开始打包卷: $volume"
     log_info "备份文件: $target"
-    docker run --rm -v "$volume":/src:ro alpine tar czf - -C / src > "$target"
+    # 辅助镜像可配置（默认 alpine）：拉不到 docker.io 的服务器可指向本地已有镜像，
+    # 如 postgres:16-alpine（含 busybox tar/gzip）。2026-12-07 生产实测 175 拉不到
+    # docker.io/library/alpine（i/o timeout），cron 配 FILES_HELPER_IMAGE=postgres:16-alpine。
+    docker run --rm -v "$volume":/src:ro "${FILES_HELPER_IMAGE:-alpine}" tar czf - -C / src > "$target"
 
     verify_backup "$target"
 }
@@ -229,6 +232,8 @@ show_help() {
     echo "  FILES_VOLUMES        - 目标卷列表 (默认: \${项目}_backend_uploads \${项目}_backend_exports)"
     echo "  BACKUP_DIR           - 宿主备份目录 (默认: /var/backups/sism/files)"
     echo "  BACKUP_RETENTION_DAYS - 保留天数 (默认: 30)"
+    echo "  FILES_HELPER_IMAGE   - 打包辅助镜像 (默认: alpine；拉不到 docker.io 的服务器"
+    echo "                         可配本地已有镜像，如 postgres:16-alpine)"
     echo
     echo "环境变量 - 异地目标 / 告警:"
     echo "  REMOTE_BACKUP_RSYNC_DEST - rsync 目标 (可选)"
