@@ -3,7 +3,7 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     ports:
-      - "15432:5432"
+      - "127.0.0.1:15432:5432"
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -57,6 +57,9 @@ services:
       DINGTALK_H5_BASE_URL: ${DINGTALK_H5_BASE_URL:-}
       DINGTALK_TODO_CARD_TYPE_KEY: ${DINGTALK_TODO_CARD_TYPE_KEY:-}
       DINGTALK_AGENT_ID: ${DINGTALK_AGENT_ID:-}
+      # 2026-11-30 扫码登录发版时在服务器上手工热加的透传行，未回写仓库，
+      # 不补回则下次按仓库 compose 部署会静默丢掉扫码回调配置（.env 里配了也进不了容器）。
+      DINGTALK_QR_REDIRECT_URI: ${DINGTALK_QR_REDIRECT_URI:-}
     ports:
       - "127.0.0.1:${BACKEND_PORT}:8080"
     volumes:

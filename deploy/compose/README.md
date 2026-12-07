@@ -145,7 +145,7 @@ Expected healthy state:
 
 - `production-backend-1`: healthy, bound to `127.0.0.1:${BACKEND_PORT}`
 - `production-frontend-1`: healthy, bound to `127.0.0.1:${FRONTEND_PORT}`
-- `production-postgres-1`: healthy, no host port published
+- `production-postgres-1`: healthy, bound to `127.0.0.1:15432`
 - Old `sism-backend.service`: disabled and inactive
 - Old host database port, for example `8386`: not listening unless another
   explicitly approved service still needs it
