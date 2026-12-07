@@ -10,6 +10,7 @@ import com.sism.iam.integration.dingtalk.domain.DingTalkUserBinding;
 import com.sism.organization.domain.OrgType;
 import com.sism.organization.domain.SysOrg;
 import com.sism.organization.domain.OrganizationRepository;
+import com.sism.shared.audit.SecurityAuditRecorder;
 import com.sism.shared.domain.exception.AuthenticationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -71,6 +72,9 @@ class AuthServiceDingTalkIdentityTest {
     @Mock
     private DingTalkUserBindingService dingTalkUserBindingService;
 
+    @Mock
+    private SecurityAuditRecorder securityAuditRecorder;
+
     private AuthService authService;
 
     private final User primary = user(44L, "zlb_reporter", 35L, "张明");
@@ -88,7 +92,8 @@ class AuthServiceDingTalkIdentityTest {
                 passwordEncoder,
                 loginAttemptService,
                 organizationRepository,
-                dingTalkUserBindingService
+                dingTalkUserBindingService,
+                securityAuditRecorder
         );
         lenient().when(jwtTokenService.getExpirationSeconds()).thenReturn(EXPIRES_IN);
     }

@@ -4,6 +4,7 @@ import com.sism.iam.domain.access.Role;
 import com.sism.iam.domain.access.PermissionRepository;
 import com.sism.iam.domain.access.RoleRepository;
 import com.sism.iam.domain.user.UserRepository;
+import com.sism.shared.audit.SecurityAuditRecorder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -39,11 +40,14 @@ class RoleManagementServiceTest {
     @Mock
     private PermissionRepository permissionRepository;
 
+    @Mock
+    private SecurityAuditRecorder securityAuditRecorder;
+
     private RoleManagementService roleManagementService;
 
     @BeforeEach
     void setUp() {
-        roleManagementService = new RoleManagementService(roleService, roleRepository, userRepository, permissionRepository);
+        roleManagementService = new RoleManagementService(roleService, roleRepository, userRepository, permissionRepository, securityAuditRecorder);
     }
 
     @Test

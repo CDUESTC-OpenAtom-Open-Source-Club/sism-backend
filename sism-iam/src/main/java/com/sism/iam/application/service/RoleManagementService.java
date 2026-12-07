@@ -5,6 +5,7 @@ import com.sism.iam.domain.access.Role;
 import com.sism.iam.domain.access.PermissionRepository;
 import com.sism.iam.domain.access.RoleRepository;
 import com.sism.iam.domain.user.UserRepository;
+import com.sism.shared.audit.SecurityAuditRecorder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -28,6 +29,8 @@ public class RoleManagementService {
     private final RoleRepository roleRepository;
     private final UserRepository userRepository;
     private final PermissionRepository permissionRepository;
+    /** 等保安全审计（批次1）：角色管理 create/update/delete 成功路径落 audit_log（旁路，失败不阻断） */
+    private final SecurityAuditRecorder securityAuditRecorder;
 
     public Page<Role> findRoles(Pageable pageable) {
         return roleRepository.findAll(pageable);
@@ -73,7 +76,9 @@ public class RoleManagementService {
         if (roleNameExists(roleName)) {
             throw new IllegalArgumentException("Role name already exists");
         }
-        return roleService.createRole(roleCode, roleName, description);
+        Role role = roleService.createRole(roleCode, roleName, description);
+        securityAuditRecorder.recordManagementAction("CREATE", "ROLE", role.getId(), "roleCode=" + roleCode);
+        return role;
     }
 
     @Transactional
@@ -98,7 +103,9 @@ public class RoleManagementService {
             role.setDescription(description);
         }
 
-        return roleRepository.save(role);
+        Role saved = roleRepository.save(role);
+        securityAuditRecorder.recordManagementAction("UPDATE", "ROLE", saved.getId(), "roleCode=" + saved.getRoleCode());
+        return saved;
     }
 
     @Transactional
@@ -109,6 +116,7 @@ public class RoleManagementService {
             throw new IllegalStateException("Role is still in use by users");
         }
         roleRepository.delete(role);
+        securityAuditRecorder.recordManagementAction("DELETE", "ROLE", id, "roleCode=" + role.getRoleCode());
     }
 
     @Transactional
@@ -125,7 +133,11 @@ public class RoleManagementService {
         }
 
         role = roleService.addPermissionsToRole(role, permissions);
-        return roleRepository.save(role);
+        Role saved = roleRepository.save(role);
+        // 等保安全审计：权限分配属于权限变更，是关键审计项，按角色 UPDATE 落 audit_log
+        securityAuditRecorder.recordManagementAction("UPDATE", "ROLE", saved.getId(),
+                "roleCode=" + saved.getRoleCode() + ", assignPermissionIds=" + permissionIds);
+        return saved;
     }
 
     @Transactional(readOnly = true)
@@ -142,6 +154,8 @@ public class RoleManagementService {
         Permission permission = permissionRepository.findById(permissionId)
                 .orElseThrow(() -> new IllegalArgumentException("Permission not found"));
         roleService.removePermissionsFromRole(role, Set.of(permission));
-        roleRepository.save(role);
+        Role saved = roleRepository.save(role);
+        securityAuditRecorder.recordManagementAction("UPDATE", "ROLE", saved.getId(),
+                "roleCode=" + saved.getRoleCode() + ", removePermissionId=" + permissionId);
     }
 }

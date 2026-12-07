@@ -595,6 +595,7 @@ class TaskCreationIntegrationTest {
             "com.sism.task.application",
             "com.sism.task.infrastructure",
             "com.sism.shared.infrastructure.event",
+            "com.sism.shared.audit",
             "com.sism.organization.infrastructure.persistence",
             "com.sism.organization.application"
     }, excludeFilters = @ComponentScan.Filter(

@@ -3,14 +3,15 @@
   2026-10-20 用户定案：错误日志必须落文件，便于人工追查。
   - 目录：${SISM_LOG_DIR:-logs}（容器内默认 /app/logs，由 compose 挂载到宿主）
   - 按天滚动：sism-error.YYYY-MM-DD.log / sism-app.YYYY-MM-DD.log
-  - 保留 30 天，单文件上限 100MB
+  - 留存 ≥6 个月（等保要求）：maxHistory 180 天，单文件上限 100MB
   - error 日志含完整堆栈 + requestId + 请求上下文（GlobalExceptionHandler 已写入 MDC/消息）
+  2026-12-07 等保批次1：pattern 补 MDC 输出 [%userId][%requestId]，与等保安全审计字段对齐。
 -->
 <configuration>
 
     <property name="LOG_DIR" value="${SISM_LOG_DIR:-logs}"/>
     <property name="PATTERN"
-              value="%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{40} - %msg%n"/>
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{40} - [%X{userId:-anon}][%X{requestId:-}] %msg%n"/>
 
     <!-- 控制台（保留 docker logs 可读性） -->
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
@@ -20,13 +21,16 @@
         </encoder>
     </appender>
 
-    <!-- 全量应用日志（按天） -->
+    <!-- 全量应用日志（按天）
+         留存口径（2026-12-07 等保批次1）：maxHistory 30→180 天（≥6 个月）。
+         totalSizeCap 同速率重算：原 2GB/30 天，按同速率 180 天 ≈ 12GB（2GB × 6）预留；
+         宿主 1T 盘充裕。 -->
     <appender name="APP_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <file>${LOG_DIR}/sism-app.log</file>
         <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
             <fileNamePattern>${LOG_DIR}/sism-app.%d{yyyy-MM-dd}.log</fileNamePattern>
-            <maxHistory>30</maxHistory>
-            <totalSizeCap>2GB</totalSizeCap>
+            <maxHistory>180</maxHistory>
+            <totalSizeCap>12GB</totalSizeCap>
         </rollingPolicy>
         <encoder>
             <pattern>${PATTERN}</pattern>
@@ -34,7 +38,8 @@
         </encoder>
     </appender>
 
-    <!-- 仅 ERROR（含堆栈），用于快速定位故障 -->
+    <!-- 仅 ERROR（含堆栈），用于快速定位故障
+         留存口径同 app 日志：180 天；totalSizeCap 1GB→3GB（error 量远小于 app 日志，给 3 倍余量）。 -->
     <appender name="ERROR_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <file>${LOG_DIR}/sism-error.log</file>
         <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
@@ -42,8 +47,8 @@
         </filter>
         <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
             <fileNamePattern>${LOG_DIR}/sism-error.%d{yyyy-MM-dd}.log</fileNamePattern>
-            <maxHistory>30</maxHistory>
-            <totalSizeCap>1GB</totalSizeCap>
+            <maxHistory>180</maxHistory>
+            <totalSizeCap>3GB</totalSizeCap>
         </rollingPolicy>
         <encoder>
             <pattern>${PATTERN}</pattern>
@@ -64,10 +69,40 @@
         <appender-ref ref="ERROR_FILE"/>
     </appender>
 
+    <!--
+      syslog 外发（2026-12-07 等保集中管控：对接学校日志服务器，RFC3164/UDP）。
+      条件挂载选型：janino <if>（sism-main pom 加 org.codehaus.janino:janino:3.1.12，
+      logback 解析配置时才执行条件，仅启动一次，运行期零开销）。
+      备选方案是维护两份 logback 变体文件按环境 include：不用它，因为部署模板要跟着分叉、
+      两份 pattern 易漂移；单文件条件挂载改动面最小。
+      生效方式：学校提供地址后，在部署 .env 里填 SYSLOG_HOST / SYSLOG_PORT 即生效，无需改代码。
+      SYSLOG_HOST 不设置或为空串时 appender 完全不挂载，行为与现状一致
+      （compose 透传的空串由下面的 length() 判断挡住）。
+    -->
+    <if condition='property("SYSLOG_HOST") != null &amp;&amp; property("SYSLOG_HOST").length() &gt; 0'>
+        <then>
+            <appender name="SYSLOG" class="ch.qos.logback.classic.net.SyslogAppender">
+                <syslogHost>${SYSLOG_HOST}</syslogHost>
+                <!-- 注意：logback 1.5 的 SyslogAppender 端口 setter 是 setPort(int)，元素名必须是 <port>；
+                     写 <syslogPort> 会被 Joran 静默跳过、端口永远落默认 514（本地实测踩过） -->
+                <port>${SYSLOG_PORT:-514}</port>
+                <facility>USER</facility>
+                <!-- suffixPattern 与文件日志 PATTERN 同款：时间/级别/userId/requestId/logger/msg
+                     （syslog 头部由 SyslogAppender 按 RFC3164 自拼 pri+timestamp+hostname，此处只定正文） -->
+                <suffixPattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{userId:-anon}][%X{requestId:-}] %logger{40} - %msg</suffixPattern>
+            </appender>
+        </then>
+    </if>
+
     <root level="${LOG_LEVEL_ROOT:-INFO}">
         <appender-ref ref="CONSOLE"/>
         <appender-ref ref="ASYNC_APP"/>
         <appender-ref ref="ASYNC_ERROR"/>
+        <if condition='property("SYSLOG_HOST") != null &amp;&amp; property("SYSLOG_HOST").length() &gt; 0'>
+            <then>
+                <appender-ref ref="SYSLOG"/>
+            </then>
+        </if>
     </root>
 
 </configuration>

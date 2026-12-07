@@ -10,6 +10,7 @@ import com.sism.iam.integration.dingtalk.DingTalkUserBindingService;
 import com.sism.iam.integration.dingtalk.domain.DingTalkUserBinding;
 import com.sism.organization.domain.OrganizationRepository;
 import com.sism.organization.domain.SysOrg;
+import com.sism.shared.audit.SecurityAuditRecorder;
 import com.sism.shared.domain.exception.AuthenticationException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,6 +42,8 @@ public class AuthService {
     private final LoginAttemptService loginAttemptService;
     private final OrganizationRepository organizationRepository;
     private final DingTalkUserBindingService dingTalkUserBindingService;
+    /** 等保安全审计（批次1）：登录成功/失败/登出落 audit_log；写入失败由其内部吞掉，不阻断认证 */
+    private final SecurityAuditRecorder securityAuditRecorder;
 
     /**
      * 用户登录
@@ -59,18 +62,25 @@ public class AuthService {
         loginAttemptService.assertNotBlocked(account, clientKey);
 
         User user = findUserByAccount(account)
-                .orElseThrow(() -> new AuthenticationException("INVALID_CREDENTIALS", "用户名或密码错误"));
+                .orElseThrow(() -> {
+                    // 等保安全审计：账号不存在的失败尝试，entity_id=0、actor 置空（约定见 V109）
+                    securityAuditRecorder.recordLoginFailure(null, account, "INVALID_CREDENTIALS");
+                    return new AuthenticationException("INVALID_CREDENTIALS", "用户名或密码错误");
+                });
 
         if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
             loginAttemptService.recordFailure(account, clientKey);
+            securityAuditRecorder.recordLoginFailure(user.getId(), account, "INVALID_CREDENTIALS");
             throw new AuthenticationException("INVALID_CREDENTIALS", "用户名或密码错误");
         }
 
         if (!user.getIsActive()) {
+            securityAuditRecorder.recordLoginFailure(user.getId(), account, "USER_DISABLED");
             throw new AuthenticationException("USER_DISABLED", "账号已被禁用，请联系管理员");
         }
 
         loginAttemptService.recordSuccess(account, clientKey);
+        securityAuditRecorder.recordLoginSuccess(user.getId(), account);
 
         List<String> roleCodes = userRepository.findRoleCodesByUserId(user.getId());
         List<String> permissions = userRepository.findPermissionCodesByUserId(user.getId());
@@ -235,7 +245,16 @@ public class AuthService {
     }
 
     public void logout(String token) {
+        // 等保安全审计：登出落 audit_log。先取 userId 再拉黑（拉黑后仍可解析，但取一次更稳）；
+        // 无效令牌取不到 userId 时不记登出，拉黑照常执行。
+        Long userId = null;
+        try {
+            userId = jwtTokenService.getUserIdFromToken(token);
+        } catch (Exception ignored) {
+            // 令牌无效/过期：照常走拉黑幂等路径，不记登出审计
+        }
         jwtTokenService.blacklistToken(token);
+        securityAuditRecorder.recordLogout(userId);
     }
 
     /**
