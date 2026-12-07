@@ -8,6 +8,7 @@ import com.sism.organization.domain.SysOrg;
 import com.sism.organization.domain.event.OrgCreatedEvent;
 import com.sism.organization.domain.OrganizationRepository;
 import com.sism.shared.domain.exception.ResourceNotFoundException;
+import com.sism.shared.audit.SecurityAuditRecorder;
 import com.sism.shared.domain.model.base.DomainEvent;
 import com.sism.shared.infrastructure.event.DomainEventPublisher;
 import com.sism.shared.infrastructure.event.EventStore;
@@ -44,6 +45,8 @@ public class OrganizationApplicationService {
     private final OrganizationRepository organizationRepository;
     private final OrganizationUserQueryPort organizationUserQueryPort;
     private final OrganizationReferenceCheckService organizationReferenceCheckService;
+    /** 等保安全审计（批次1）：组织管理 create/update 成功路径落 audit_log（旁路，失败不阻断） */
+    private final SecurityAuditRecorder securityAuditRecorder;
 
     @Transactional
     public SysOrg createOrganization(String name, OrgType type) {
@@ -52,6 +55,8 @@ public class OrganizationApplicationService {
         org = organizationRepository.save(org);
         org.registerCreatedEvent();
         publishAndSaveEvents(org);
+        securityAuditRecorder.recordManagementAction("CREATE", "ORG", org.getId(),
+                "name=" + org.getName() + ", type=" + org.getType());
         return org;
     }
 
@@ -70,6 +75,8 @@ public class OrganizationApplicationService {
         org = organizationRepository.save(org);
         org.registerCreatedEvent();
         publishAndSaveEvents(org);
+        securityAuditRecorder.recordManagementAction("CREATE", "ORG", org.getId(),
+                "name=" + org.getName() + ", type=" + org.getType() + ", parentOrgId=" + parentOrgId);
         return org;
     }
 
@@ -78,6 +85,8 @@ public class OrganizationApplicationService {
         org.activate();
         org = organizationRepository.save(org);
         publishAndSaveEvents(org);
+        securityAuditRecorder.recordManagementAction("UPDATE", "ORG", org.getId(),
+                "name=" + org.getName() + ", action=activate");
         return org;
     }
 
@@ -87,6 +96,8 @@ public class OrganizationApplicationService {
         org.deactivate();
         org = organizationRepository.save(org);
         publishAndSaveEvents(org);
+        securityAuditRecorder.recordManagementAction("UPDATE", "ORG", org.getId(),
+                "name=" + org.getName() + ", action=deactivate");
         return org;
     }
 
@@ -95,6 +106,8 @@ public class OrganizationApplicationService {
         org.rename(newName);
         org = organizationRepository.save(org);
         publishAndSaveEvents(org);
+        securityAuditRecorder.recordManagementAction("UPDATE", "ORG", org.getId(),
+                "name=" + org.getName() + ", action=rename");
         return org;
     }
 
@@ -103,6 +116,8 @@ public class OrganizationApplicationService {
         org.changeType(newType);
         org = organizationRepository.save(org);
         publishAndSaveEvents(org);
+        securityAuditRecorder.recordManagementAction("UPDATE", "ORG", org.getId(),
+                "name=" + org.getName() + ", action=changeType, newType=" + newType);
         return org;
     }
 
@@ -111,6 +126,8 @@ public class OrganizationApplicationService {
         org.updateSortOrder(sortOrder);
         org = organizationRepository.save(org);
         publishAndSaveEvents(org);
+        securityAuditRecorder.recordManagementAction("UPDATE", "ORG", org.getId(),
+                "name=" + org.getName() + ", action=updateSortOrder, sortOrder=" + sortOrder);
         return org;
     }
 
@@ -126,6 +143,8 @@ public class OrganizationApplicationService {
         org.validate();
         org = organizationRepository.save(org);
         publishAndSaveEvents(org);
+        securityAuditRecorder.recordManagementAction("UPDATE", "ORG", org.getId(),
+                "name=" + org.getName() + ", action=updateParent, parentOrgId=" + parentOrgId);
         return org;
     }
 

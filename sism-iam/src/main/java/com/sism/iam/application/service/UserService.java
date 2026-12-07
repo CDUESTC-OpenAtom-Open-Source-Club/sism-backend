@@ -5,6 +5,7 @@ import com.sism.iam.domain.user.UsernamePolicy;
 import com.sism.iam.domain.access.Role;
 import com.sism.iam.domain.access.RoleRepository;
 import com.sism.iam.domain.user.UserRepository;
+import com.sism.shared.audit.SecurityAuditRecorder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -27,6 +28,8 @@ public class UserService {
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
+    /** 等保安全审计（批次1）：用户管理 create/update/delete 成功路径落 audit_log（旁路，失败不阻断） */
+    private final SecurityAuditRecorder securityAuditRecorder;
 
     /**
      * 创建用户
@@ -55,7 +58,10 @@ public class UserService {
         user.setIsActive(true);
         user.setRoles(resolveRoles(roleCodes));
 
-        return userRepository.save(user);
+        User saved = userRepository.save(user);
+        securityAuditRecorder.recordManagementAction("CREATE", "USER", saved.getId(),
+                "username=" + saved.getUsername() + ", orgId=" + saved.getOrgId());
+        return saved;
     }
 
     /**
@@ -77,7 +83,11 @@ public class UserService {
             user.setRoles(resolveRoles(roleCodes));
         }
 
-        return userRepository.save(user);
+        User saved = userRepository.save(user);
+        securityAuditRecorder.recordManagementAction("UPDATE", "USER", saved.getId(),
+                "username=" + saved.getUsername() + ", orgId=" + saved.getOrgId()
+                        + ", roles=" + saved.getRoles().stream().map(Role::getRoleCode).toList());
+        return saved;
     }
 
     @Transactional
@@ -97,6 +107,8 @@ public class UserService {
                 .orElseThrow(() -> new IllegalArgumentException("User not found: " + userId));
         user.setIsActive(false);
         userRepository.save(user);
+        securityAuditRecorder.recordManagementAction("DELETE", "USER", userId,
+                "username=" + user.getUsername() + "（逻辑删除，isActive=false）");
     }
 
     /**

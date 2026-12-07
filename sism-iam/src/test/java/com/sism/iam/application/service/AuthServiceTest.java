@@ -9,6 +9,7 @@ import com.sism.iam.integration.dingtalk.DingTalkUserBindingService;
 import com.sism.organization.domain.OrgType;
 import com.sism.organization.domain.SysOrg;
 import com.sism.organization.domain.OrganizationRepository;
+import com.sism.shared.audit.SecurityAuditRecorder;
 import com.sism.shared.domain.exception.AuthenticationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -50,6 +51,9 @@ class AuthServiceTest {
     @Mock
     private DingTalkUserBindingService dingTalkUserBindingService;
 
+    @Mock
+    private SecurityAuditRecorder securityAuditRecorder;
+
     private AuthService authService;
 
     @BeforeEach
@@ -60,7 +64,8 @@ class AuthServiceTest {
                 passwordEncoder,
                 loginAttemptService,
                 organizationRepository,
-                dingTalkUserBindingService
+                dingTalkUserBindingService,
+                securityAuditRecorder
         );
     }
 

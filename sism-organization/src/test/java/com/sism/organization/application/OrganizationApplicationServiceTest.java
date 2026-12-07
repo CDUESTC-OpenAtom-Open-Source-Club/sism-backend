@@ -1,6 +1,7 @@
 package com.sism.organization.application;
 
 import com.sism.exception.ConflictException;
+import com.sism.shared.audit.SecurityAuditRecorder;
 import com.sism.shared.domain.exception.ResourceNotFoundException;
 import com.sism.common.PageResult;
 import com.sism.organization.application.port.OrganizationUserQueryPort;
@@ -52,6 +53,9 @@ class OrganizationApplicationServiceTest {
 
     @Mock
     private OrganizationReferenceCheckService organizationReferenceCheckService;
+
+    @Mock
+    private SecurityAuditRecorder securityAuditRecorder;
 
     @InjectMocks
     private OrganizationApplicationService organizationApplicationService;

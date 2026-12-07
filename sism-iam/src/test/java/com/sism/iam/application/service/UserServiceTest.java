@@ -3,6 +3,7 @@ package com.sism.iam.application.service;
 import com.sism.iam.domain.user.User;
 import com.sism.iam.domain.access.Role;
 import com.sism.iam.domain.user.UserRepository;
+import com.sism.shared.audit.SecurityAuditRecorder;
 import com.sism.iam.domain.access.RoleRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -39,11 +40,14 @@ class UserServiceTest {
     @Mock
     private PasswordEncoder passwordEncoder;
 
+    @Mock
+    private SecurityAuditRecorder securityAuditRecorder;
+
     private UserService userService;
 
     @BeforeEach
     void setUp() {
-        userService = new UserService(userRepository, roleRepository, passwordEncoder);
+        userService = new UserService(userRepository, roleRepository, passwordEncoder, securityAuditRecorder);
         lenient().when(userRepository.findByEmail(anyString())).thenReturn(Optional.empty());
         lenient().when(userRepository.findByPhone(anyString())).thenReturn(Optional.empty());
     }
