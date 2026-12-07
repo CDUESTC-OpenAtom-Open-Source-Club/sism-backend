@@ -40,6 +40,8 @@ class JwtTokenServiceTest {
         ReflectionTestUtils.setField(jwtTokenService, "secret", secret);
         ReflectionTestUtils.setField(jwtTokenService, "expiration", expiration);
         ReflectionTestUtils.setField(jwtTokenService, "refreshExpiration", refreshExpiration);
+        // 等保批次3a：改密专用令牌默认 2h，避免未初始化时 exp=now 的边界竞争
+        ReflectionTestUtils.setField(jwtTokenService, "changeTokenExpiration", 7200000L);
     }
 
     @Test
@@ -379,5 +381,130 @@ class JwtTokenServiceTest {
         when(userRepository.findByUsername("testuser")).thenReturn(java.util.Optional.of(persistedUser));
 
         assertFalse(jwtTokenService.validateToken(token));
+    }
+
+    // ==================== 等保批次3a：改密专用短令牌 ====================
+
+    @Test
+    @DisplayName("Change password token should roundtrip to userId")
+    void changePasswordTokenShouldRoundtripToUserId() {
+        User user = new User();
+        user.setId(123L);
+        user.setUsername("testuser");
+        user.setOrgId(42L);
+        user.setTokenVersion(0L);
+        when(userRepository.findByUsername("testuser")).thenReturn(java.util.Optional.of(user));
+
+        String token = jwtTokenService.generateChangePasswordToken(user);
+
+        assertEquals(123L, jwtTokenService.validateChangePasswordToken(token));
+    }
+
+    @Test
+    @DisplayName("Business JWT filter must reject change password token")
+    void validateTokenShouldRejectChangePasswordToken() {
+        User user = new User();
+        user.setId(123L);
+        user.setUsername("testuser");
+        user.setTokenVersion(0L);
+        when(userRepository.findByUsername("testuser")).thenReturn(java.util.Optional.of(user));
+
+        String token = jwtTokenService.generateChangePasswordToken(user);
+
+        // scope=password-change 的令牌不是业务令牌：validateToken（JWT 过滤器入口）必须拒绝
+        assertFalse(jwtTokenService.validateToken(token));
+    }
+
+    @Test
+    @DisplayName("Change password validation should reject business access token")
+    void changePasswordValidationShouldRejectAccessToken() {
+        User user = new User();
+        user.setId(123L);
+        user.setUsername("testuser");
+        user.setTokenVersion(0L);
+        when(userRepository.findByUsername("testuser")).thenReturn(java.util.Optional.of(user));
+
+        String accessToken = jwtTokenService.generateToken(user);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> jwtTokenService.validateChangePasswordToken(accessToken));
+    }
+
+    @Test
+    @DisplayName("Change password validation should reject refresh token")
+    void changePasswordValidationShouldRejectRefreshToken() {
+        User user = new User();
+        user.setId(123L);
+        user.setUsername("testuser");
+        user.setTokenVersion(0L);
+        when(userRepository.findByUsername("testuser")).thenReturn(java.util.Optional.of(user));
+
+        String refreshToken = jwtTokenService.generateRefreshToken(user);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> jwtTokenService.validateChangePasswordToken(refreshToken));
+    }
+
+    @Test
+    @DisplayName("Change password validation should reject expired change token")
+    void changePasswordValidationShouldRejectExpiredToken() {
+        // 负时效 → exp 在过去一分钟，确定性过期（避免 0 值与当前毫秒的边界竞争）
+        ReflectionTestUtils.setField(jwtTokenService, "changeTokenExpiration", -60000L);
+
+        User user = new User();
+        user.setId(123L);
+        user.setUsername("testuser");
+        user.setTokenVersion(0L);
+        when(userRepository.findByUsername("testuser")).thenReturn(java.util.Optional.of(user));
+
+        String token = jwtTokenService.generateChangePasswordToken(user);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> jwtTokenService.validateChangePasswordToken(token));
+    }
+
+    @Test
+    @DisplayName("Change password validation should reject token with stale token version")
+    void changePasswordValidationShouldRejectStaleTokenVersion() {
+        User issuedUser = new User();
+        issuedUser.setId(123L);
+        issuedUser.setUsername("testuser");
+        issuedUser.setTokenVersion(1L);
+
+        String token = jwtTokenService.generateChangePasswordToken(issuedUser);
+
+        User persistedUser = new User();
+        persistedUser.setId(123L);
+        persistedUser.setUsername("testuser");
+        persistedUser.setTokenVersion(2L);
+        when(userRepository.findByUsername("testuser")).thenReturn(java.util.Optional.of(persistedUser));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> jwtTokenService.validateChangePasswordToken(token));
+    }
+
+    @Test
+    @DisplayName("Refresh flow should reject change password token")
+    void refreshFlowShouldRejectChangePasswordToken() {
+        User user = new User();
+        user.setId(123L);
+        user.setUsername("testuser");
+        user.setTokenVersion(0L);
+        when(userRepository.findByUsername("testuser")).thenReturn(java.util.Optional.of(user));
+
+        String token = jwtTokenService.generateChangePasswordToken(user);
+
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> jwtTokenService.refreshToken(token)
+        );
+        assertEquals("Not a refresh token", exception.getMessage());
+    }
+
+    @Test
+    @DisplayName("Change token expiration should default to 2 hours")
+    void changeTokenExpirationShouldDefaultToTwoHours() {
+        ReflectionTestUtils.setField(jwtTokenService, "changeTokenExpiration", 7200000L);
+        assertEquals(7200L, jwtTokenService.getChangeTokenExpirationSeconds());
     }
 }

@@ -18,7 +18,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -233,7 +235,7 @@ class AuthServiceTest {
     @DisplayName("Should register new user successfully")
     void shouldRegisterNewUserSuccessfully() {
         String username = "newuser";
-        String password = "password123";
+        String password = "Str0ng!Pass"; // 等保批次3a：四类字符至少三类
         String realName = "New User";
 
         when(userRepository.findByUsername(username))
@@ -369,5 +371,225 @@ class AuthServiceTest {
 
         assertEquals(userId, result);
         verify(jwtTokenService).getUserIdFromToken(token);
+    }
+
+    // ==================== 等保批次3a：密码有效期与强制改密 ====================
+
+    private User activeUser() {
+        User user = new User();
+        user.setId(1L);
+        user.setUsername("testuser");
+        user.setRealName("Test User");
+        user.setPassword("encodedPassword");
+        user.setIsActive(true);
+        user.setOrgId(35L);
+        return user;
+    }
+
+    @Test
+    @DisplayName("Should reject register with two-category password")
+    void shouldRejectRegisterWithTwoCategoryPassword() {
+        when(userRepository.findByUsername("newuser")).thenReturn(Optional.empty());
+
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> authService.register("newuser", "password123", "New User")
+        );
+
+        // 小写字母+数字只有两类，文案需具体到缺哪类
+        assertTrue(exception.getMessage().contains("大写字母"));
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    @DisplayName("Should force password change when must_change_password flag is set")
+    void shouldForcePasswordChangeWhenFlagSet() {
+        LoginRequest request = new LoginRequest();
+        request.setAccount("testuser");
+        request.setPassword("password123");
+
+        User user = activeUser();
+        user.setMustChangePassword(true);
+
+        when(userRepository.findByUsername("testuser")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("password123", "encodedPassword")).thenReturn(true);
+        when(jwtTokenService.generateChangePasswordToken(user)).thenReturn("change.token");
+        when(jwtTokenService.getChangeTokenExpirationSeconds()).thenReturn(7200L);
+
+        LoginResponse response = authService.login(request);
+
+        assertTrue(response.isForcePasswordChange());
+        assertEquals("change.token", response.getChangePasswordToken());
+        // 不发放业务令牌
+        assertNull(response.getToken());
+        assertNull(response.getAccessToken());
+        assertNull(response.getRefreshToken());
+        verify(jwtTokenService, never()).generateToken(any(), anyList());
+        verify(jwtTokenService, never()).generateRefreshToken(any(), anyList());
+    }
+
+    @Test
+    @DisplayName("Should force password change when password is older than max age")
+    void shouldForcePasswordChangeWhenPasswordExpired() {
+        ReflectionTestUtils.setField(authService, "passwordMaxAgeDays", 90);
+        LoginRequest request = new LoginRequest();
+        request.setAccount("testuser");
+        request.setPassword("password123");
+
+        User user = activeUser();
+        user.setPasswordChangedAt(LocalDateTime.now().minusDays(91));
+
+        when(userRepository.findByUsername("testuser")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("password123", "encodedPassword")).thenReturn(true);
+        when(jwtTokenService.generateChangePasswordToken(user)).thenReturn("change.token");
+
+        LoginResponse response = authService.login(request);
+
+        assertTrue(response.isForcePasswordChange());
+        assertNull(response.getAccessToken());
+    }
+
+    @Test
+    @DisplayName("Should return normal tokens when password is within max age")
+    void shouldReturnNormalTokensWhenPasswordFresh() {
+        ReflectionTestUtils.setField(authService, "passwordMaxAgeDays", 90);
+        LoginRequest request = new LoginRequest();
+        request.setAccount("testuser");
+        request.setPassword("password123");
+
+        User user = activeUser();
+        user.setPasswordChangedAt(LocalDateTime.now().minusDays(89));
+
+        when(userRepository.findByUsername("testuser")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("password123", "encodedPassword")).thenReturn(true);
+        SysOrg org = SysOrg.create("战略发展部", OrgType.admin);
+        org.setId(35L);
+        when(organizationRepository.findById(35L)).thenReturn(Optional.of(org));
+        when(jwtTokenService.generateToken(eq(user), anyList())).thenReturn("jwt.token.here");
+
+        LoginResponse response = authService.login(request);
+
+        assertFalse(response.isForcePasswordChange());
+        assertNull(response.getChangePasswordToken());
+        assertEquals("jwt.token.here", response.getToken());
+    }
+
+    @Test
+    @DisplayName("Should disable expiry check when max age is zero")
+    void shouldDisableExpiryCheckWhenMaxAgeZero() {
+        ReflectionTestUtils.setField(authService, "passwordMaxAgeDays", 0);
+        LoginRequest request = new LoginRequest();
+        request.setAccount("testuser");
+        request.setPassword("password123");
+
+        User user = activeUser();
+        user.setPasswordChangedAt(LocalDateTime.now().minusDays(365));
+
+        when(userRepository.findByUsername("testuser")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("password123", "encodedPassword")).thenReturn(true);
+        SysOrg org = SysOrg.create("战略发展部", OrgType.admin);
+        org.setId(35L);
+        when(organizationRepository.findById(35L)).thenReturn(Optional.of(org));
+        when(jwtTokenService.generateToken(eq(user), anyList())).thenReturn("jwt.token.here");
+
+        LoginResponse response = authService.login(request);
+
+        assertFalse(response.isForcePasswordChange());
+        assertEquals("jwt.token.here", response.getToken());
+    }
+
+    @Test
+    @DisplayName("Should count failure for non-existent account (in-memory fallback)")
+    void shouldCountFailureForNonExistentAccount() {
+        LoginRequest request = new LoginRequest();
+        request.setAccount("nonexistent");
+        request.setPassword("password123");
+
+        when(userRepository.findByUsername("nonexistent")).thenReturn(Optional.empty());
+
+        assertThrows(AuthenticationException.class, () -> authService.login(request));
+
+        verify(loginAttemptService).recordFailure("nonexistent", "global");
+        verify(loginAttemptService).assertNotBlocked("nonexistent", "global");
+    }
+
+    @Test
+    @DisplayName("forceChangePassword should clear flag, refresh age, bump version, audit and issue tokens")
+    void forceChangePasswordShouldCompleteFlow() {
+        String changeToken = "change.token";
+        when(jwtTokenService.validateChangePasswordToken(changeToken)).thenReturn(1L);
+
+        User user = activeUser();
+        user.setMustChangePassword(true);
+        user.setPasswordChangedAt(LocalDateTime.now().minusDays(91));
+        user.setTokenVersion(2L);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(passwordEncoder.encode("Str0ng!Pass")).thenReturn("encoded-new");
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        SysOrg org = SysOrg.create("战略发展部", OrgType.admin);
+        org.setId(35L);
+        when(organizationRepository.findById(35L)).thenReturn(Optional.of(org));
+        when(jwtTokenService.generateToken(eq(user), anyList())).thenReturn("jwt.new.access");
+        when(jwtTokenService.generateRefreshToken(eq(user), anyList())).thenReturn("jwt.new.refresh");
+
+        LoginResponse response = authService.forceChangePassword(changeToken, "Str0ng!Pass");
+
+        assertFalse(response.isForcePasswordChange());
+        assertEquals("jwt.new.access", response.getToken());
+        assertEquals("jwt.new.refresh", response.getRefreshToken());
+        assertEquals(Boolean.FALSE, user.getMustChangePassword());
+        assertNotNull(user.getPasswordChangedAt());
+        assertEquals(3L, user.getTokenVersion());
+        assertEquals("encoded-new", user.getPassword());
+        verify(jwtTokenService).blacklistToken(changeToken);
+        verify(securityAuditRecorder).recordPasswordChange(1L, "force-change");
+    }
+
+    @Test
+    @DisplayName("forceChangePassword should reject invalid token")
+    void forceChangePasswordShouldRejectInvalidToken() {
+        when(jwtTokenService.validateChangePasswordToken("bad.token"))
+                .thenThrow(new IllegalArgumentException("改密令牌无效或已过期"));
+
+        AuthenticationException exception = assertThrows(
+                AuthenticationException.class,
+                () -> authService.forceChangePassword("bad.token", "Str0ng!Pass")
+        );
+
+        assertEquals("AUTHENTICATION_FAILED", exception.getCode());
+        verify(userRepository, never()).findById(anyLong());
+        verify(securityAuditRecorder, never()).recordPasswordChange(any(), anyString());
+    }
+
+    @Test
+    @DisplayName("forceChangePassword should reject weak new password")
+    void forceChangePasswordShouldRejectWeakPassword() {
+        String changeToken = "change.token";
+        when(jwtTokenService.validateChangePasswordToken(changeToken)).thenReturn(1L);
+        User user = activeUser();
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> authService.forceChangePassword(changeToken, "weak1234"));
+
+        verify(userRepository, never()).save(any(User.class));
+        verify(securityAuditRecorder, never()).recordPasswordChange(any(), anyString());
+    }
+
+    @Test
+    @DisplayName("forceChangePassword should reject disabled account")
+    void forceChangePasswordShouldRejectDisabledAccount() {
+        String changeToken = "change.token";
+        when(jwtTokenService.validateChangePasswordToken(changeToken)).thenReturn(1L);
+        User user = activeUser();
+        user.setIsActive(false);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+
+        AuthenticationException exception = assertThrows(
+                AuthenticationException.class,
+                () -> authService.forceChangePassword(changeToken, "Str0ng!Pass")
+        );
+
+        assertEquals("USER_DISABLED", exception.getCode());
     }
 }

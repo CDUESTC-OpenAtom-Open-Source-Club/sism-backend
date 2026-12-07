@@ -25,6 +25,15 @@ public class LoginResponse {
     private String realName;
     private UserInfo user;
     /**
+     * 等保批次3a：密码已过期或被标记 must_change_password 时为 true——此时不发业务令牌
+     * （token/accessToken/refreshToken 为空），改发 changePasswordToken（改密专用短令牌），
+     * 前端引导用户走 POST /api/v1/auth/force-change-password。正常登录恒为 false，
+     * 响应体与批次3a 之前完全一致（向后兼容，老前端无感知）。
+     */
+    private boolean forcePasswordChange = false;
+    /** 改密专用短令牌（scope=password-change，默认 2h），仅 forcePasswordChange=true 时返回。 */
+    private String changePasswordToken;
+    /**
      * 当前钉钉号可切换的全部身份，按席位排序（slot=1 是一号，也是免登默认登录的账号）。
      * 钉钉免登、身份切换、以及绑定了钉钉号的账号密码登录都会填充；
      * 未绑定钉钉的账号密码登录为空列表。

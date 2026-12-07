@@ -72,6 +72,16 @@ public class SecurityAuditRecorder {
     }
 
     /**
+     * 密码变更类事件（等保批次3a：改密成功/重置密码/强制改密）。
+     * action=UPDATE、entity_type=USER 沿用 V109 放宽后的枚举（不新增枚举值），
+     * changeType 记入 reason 标明类别：change（自助改密）/ reset（邮箱验证码重置）/
+     * force-change（密码过期或被标记后的强制改密）。actor 记用户本人。
+     */
+    public void recordPasswordChange(Long userId, String changeType) {
+        record("UPDATE", "USER", userId, userId, null, "password-change type=" + changeType);
+    }
+
+    /**
      * 用户/组织/角色管理操作（create/update/delete 成功路径）。
      * actor=当前登录管理员（从 SecurityContext 解析，与 JpaAuditConfig.auditorProvider 同口径）。
      * detail 记目标对象标识（用户名/角色码/组织名等），记入 reason 列。
