@@ -84,11 +84,24 @@ PostgreSQL 备份脚本，适用于生产或受控测试环境的例行备份。
 ### `restore-database.sh`
 PostgreSQL 恢复脚本，适用于从备份文件恢复数据库；内部校验已对齐当前 `sys_* / cycle / indicator / sys_task` 表结构。
 
+### `backup-wal-sync.sh`
+WAL 归档异地同步脚本，配合 compose 中 postgres 的 `archive_mode=on` 使用；每 5 分钟把未同步 WAL 段推到异地目标，本地仅保留 7 天已确认同步的段。周期建议与用法见 `deploy/compose/README.md` 备份节。
+
+### `pg-basebackup.sh`
+物理基础备份脚本，容器内 `pg_basebackup -X stream` 取备份到宿主，按日期命名目录、30 天滚动保留；是 `restore-wal-pitr.sh` 时间点恢复的基础。
+
+### `restore-wal-pitr.sh`
+时间点恢复（PITR）脚本，从基础备份 + WAL 归档恢复到指定时刻或归档末尾，独立容器执行、不触碰生产数据卷；恢复前交互确认，支持 `--yes` 供自动化演练。
+
+### `backup-files.sh`
+附件与导出卷备份脚本，把 `backend_uploads` / `backend_exports` 卷打包为 tar.gz，30 天滚动保留并支持异地同步。
+
 配套文档（仓库相对路径）：
 
 - [DATABASE-ROLLBACK-SOP.md](DATABASE-ROLLBACK-SOP.md)
 - [PRODUCTION-RELEASE-CHECKLIST.md](PRODUCTION-RELEASE-CHECKLIST.md)
 - [PREPROD-READINESS.md](PREPROD-READINESS.md)
+- [备份与恢复方案](../../docs/备份与恢复方案.md)
 
 ## 不再保留的脚本
 
