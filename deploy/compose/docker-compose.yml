@@ -60,6 +60,9 @@ services:
       # 2026-11-30 扫码登录发版时在服务器上手工热加的透传行，未回写仓库，
       # 不补回则下次按仓库 compose 部署会静默丢掉扫码回调配置（.env 里配了也进不了容器）。
       DINGTALK_QR_REDIRECT_URI: ${DINGTALK_QR_REDIRECT_URI:-}
+      # 对接学校日志服务器，留空=不启用（logback 的 syslog appender 按 SYSLOG_HOST 非空条件挂载）
+      SYSLOG_HOST: ${SYSLOG_HOST:-}
+      SYSLOG_PORT: ${SYSLOG_PORT:-514}
     ports:
       - "127.0.0.1:${BACKEND_PORT}:8080"
     volumes:

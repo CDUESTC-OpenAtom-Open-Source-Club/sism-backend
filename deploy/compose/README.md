@@ -165,6 +165,10 @@ docker compose -f docker-compose.external-db.yml ps
 
 ## Notes
 
+- Syslog forwarding (`SYSLOG_HOST` / `SYSLOG_PORT` in `.env`): set `SYSLOG_HOST`
+  to the school log server address to enable RFC3164/UDP forwarding of backend
+  logs; `SYSLOG_PORT` defaults to 514. Leaving `SYSLOG_HOST` empty disables the
+  syslog appender entirely (对接学校日志服务器，留空=不启用，填入即生效，无需改代码).
 - Production deployment defaults to the compose-managed PostgreSQL container.
   GitHub Actions `workflow_dispatch` can override this with `db_mode=external`.
 - If a server operator manually starts OpenTenBase on the same host for
