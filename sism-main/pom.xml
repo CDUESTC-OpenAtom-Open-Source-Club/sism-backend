@@ -113,6 +113,13 @@
             <groupId>org.apache.poi</groupId>
             <artifactId>poi-ooxml</artifactId>
         </dependency>
+        <!-- janino：仅 logback-spring.xml 的 <if> 条件挂载（SYSLOG_HOST 非空才挂 syslog appender）
+             启动解析期用一次，运行期零调用。选 janino 而非双 logback 变体文件的理由见 logback-spring.xml 注释 -->
+        <dependency>
+            <groupId>org.codehaus.janino</groupId>
+            <artifactId>janino</artifactId>
+            <version>3.1.12</version>
+        </dependency>
         <!-- H2 仅测试使用：原先误标为 runtime，导致 2.6MB 的 H2 被打进生产镜像（生产用 PostgreSQL） -->
         <dependency>
             <groupId>com.h2database</groupId>
