@@ -52,14 +52,14 @@ class AuthControllerAdminAccessTest {
     private CurrentUser currentUser;
 
     @Test
-    @DisplayName("getAllUsers should allow admin org users")
+    @DisplayName("getAllUsers should allow strategy admin org (35) users")
     void getAllUsersShouldAllowAdminOrgUsers() {
         AuthController controller = controller();
-        SysOrg adminOrg = SysOrg.create("新管理员组织", OrgType.admin);
-        adminOrg.setId(999L);
+        SysOrg adminOrg = SysOrg.create("战略发展部", OrgType.admin);
+        adminOrg.setId(35L);
 
-        when(currentUser.getOrgId()).thenReturn(999L);
-        when(organizationRepository.findById(999L)).thenReturn(Optional.of(adminOrg));
+        when(currentUser.getOrgId()).thenReturn(35L);
+        when(organizationRepository.findById(35L)).thenReturn(Optional.of(adminOrg));
         when(userService.findPage(0, 20)).thenReturn(Page.empty());
 
         ResponseEntity<ApiResponse<AuthController.UserListPageResponse>> response =
@@ -73,17 +73,17 @@ class AuthControllerAdminAccessTest {
     @DisplayName("getAllUsers should include organization name in list response")
     void getAllUsersShouldIncludeOrganizationNameInListResponse() {
         AuthController controller = controller();
-        SysOrg adminOrg = SysOrg.create("管理员组织", OrgType.admin);
-        adminOrg.setId(501L);
+        SysOrg adminOrg = SysOrg.create("战略发展部", OrgType.admin);
+        adminOrg.setId(35L);
         User user = mock(User.class);
 
-        when(currentUser.getOrgId()).thenReturn(501L);
-        when(organizationRepository.findById(501L)).thenReturn(Optional.of(adminOrg));
+        when(currentUser.getOrgId()).thenReturn(35L);
+        when(organizationRepository.findById(35L)).thenReturn(Optional.of(adminOrg));
         when(userService.findPage(0, 20)).thenReturn(new PageImpl<>(List.of(user)));
         when(user.getId()).thenReturn(124L);
         when(user.getUsername()).thenReturn("admin");
         when(user.getRealName()).thenReturn("系统管理员");
-        when(user.getOrgId()).thenReturn(501L);
+        when(user.getOrgId()).thenReturn(35L);
         when(user.getIsActive()).thenReturn(true);
         when(user.getRoles()).thenReturn(Set.of());
 
@@ -91,7 +91,7 @@ class AuthControllerAdminAccessTest {
                 controller.getAllUsers(currentUser, 0, 20);
 
         assertEquals(200, response.getStatusCodeValue());
-        assertEquals("管理员组织", response.getBody().getData().getContent().get(0).getOrgName());
+        assertEquals("战略发展部", response.getBody().getData().getContent().get(0).getOrgName());
     }
 
     @Test
@@ -127,28 +127,20 @@ class AuthControllerAdminAccessTest {
     }
 
     @Test
-    @DisplayName("getUserById should allow admin org access regardless of org id value")
-    void getUserByIdShouldAllowAdminOrgAccessRegardlessOfOrgIdValue() {
+    @DisplayName("getUserById should deny other admin org users whose orgId is not 35")
+    void getUserByIdShouldDenyOtherAdminOrgUsers() {
         AuthController controller = controller();
-        SysOrg adminOrg = SysOrg.create("管理员组织", OrgType.admin);
-        adminOrg.setId(501L);
-        User user = mock(User.class);
+        SysOrg superAdminOrg = SysOrg.create("超级管理员", OrgType.admin);
+        superAdminOrg.setId(1000L);
 
-        when(currentUser.getOrgId()).thenReturn(501L);
-        when(organizationRepository.findById(501L)).thenReturn(Optional.of(adminOrg));
-        when(userService.findById(124L)).thenReturn(Optional.of(user));
-        when(user.getId()).thenReturn(124L);
-        when(user.getUsername()).thenReturn("admin");
-        when(user.getRealName()).thenReturn("系统管理员");
-        when(user.getOrgId()).thenReturn(501L);
-        when(user.getIsActive()).thenReturn(true);
-        when(user.getRoles()).thenReturn(Set.of());
+        when(currentUser.getOrgId()).thenReturn(1000L);
+        when(organizationRepository.findById(1000L)).thenReturn(Optional.of(superAdminOrg));
 
         ResponseEntity<ApiResponse<AuthController.UserSummaryResponse>> response =
                 controller.getUserById(currentUser, 124L);
 
-        assertEquals(200, response.getStatusCodeValue());
-        assertEquals(124L, response.getBody().getData().getId());
+        assertEquals(403, response.getStatusCodeValue());
+        verify(userService, never()).findById(124L);
     }
 
     @Test

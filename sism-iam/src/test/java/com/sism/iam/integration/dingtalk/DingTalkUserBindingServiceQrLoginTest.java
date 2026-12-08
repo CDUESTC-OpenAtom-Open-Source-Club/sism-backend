@@ -137,8 +137,8 @@ class DingTalkUserBindingServiceQrLoginTest {
     }
 
     @Test
-    @DisplayName("unionId 换 userid 接口失败：DINGTALK_QR_AUTH_FAILED")
-    void resolveAllByQrAuthCodeShouldMapUnionIdLookupFailureToQrAuthFailed() {
+    @DisplayName("unionId 换 userid 接口失败（如企业外钉钉号 60121）：DINGTALK_UNBOUND")
+    void resolveAllByQrAuthCodeShouldMapUnionIdLookupFailureToUnbound() {
         when(dingTalkClient.isAvailable()).thenReturn(true);
         when(dingTalkClient.getSnsUserByQrCode(QR_AUTH_CODE))
                 .thenReturn(new DingTalkClient.DingTalkSnsUser(UNION_ID, null, null));
@@ -150,7 +150,26 @@ class DingTalkUserBindingServiceQrLoginTest {
                 () -> service.resolveAllByQrAuthCode(QR_AUTH_CODE)
         );
 
-        assertEquals("DINGTALK_QR_AUTH_FAILED", exception.getCode());
+        assertEquals("DINGTALK_UNBOUND", exception.getCode());
+        assertEquals("尚未开通本系统账号，请联系系统管理员开通", exception.getMessage());
+    }
+
+    @Test
+    @DisplayName("unionId 换 userid 返回空且无 unionId 历史绑定：DINGTALK_UNBOUND")
+    void resolveAllByQrAuthCodeShouldRejectWhenUserIdMissingAndNoUnionIdBinding() {
+        when(dingTalkClient.isAvailable()).thenReturn(true);
+        when(dingTalkClient.getSnsUserByQrCode(QR_AUTH_CODE))
+                .thenReturn(new DingTalkClient.DingTalkSnsUser(UNION_ID, null, null));
+        when(dingTalkClient.getUserIdByUnionId(UNION_ID)).thenReturn(null);
+        when(bindingRepository.findAllByDingTalkUnionId(UNION_ID)).thenReturn(List.of());
+
+        AuthenticationException exception = assertThrows(
+                AuthenticationException.class,
+                () -> service.resolveAllByQrAuthCode(QR_AUTH_CODE)
+        );
+
+        assertEquals("DINGTALK_UNBOUND", exception.getCode());
+        assertEquals("尚未开通本系统账号，请联系系统管理员开通", exception.getMessage());
     }
 
     @Test

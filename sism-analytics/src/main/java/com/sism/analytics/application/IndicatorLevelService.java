@@ -1,8 +1,10 @@
 package com.sism.analytics.application;
 
 import com.sism.analytics.domain.repository.IndicatorLevelQueryRepository;
+import com.sism.analytics.domain.repository.IndicatorLevelQueryRepository.IndicatorAttachmentItem;
 import com.sism.analytics.domain.repository.IndicatorLevelQueryRepository.IndicatorLevelRow;
 import com.sism.analytics.interfaces.dto.IndicatorLevelsResponseDTO;
+import com.sism.analytics.interfaces.dto.IndicatorLevelsResponseDTO.IndicatorAttachmentDTO;
 import com.sism.analytics.interfaces.dto.IndicatorLevelsResponseDTO.IndicatorLevelItemDTO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
@@ -58,15 +60,26 @@ public class IndicatorLevelService {
         String startMonth = toReportMonth(year, MIN_MONTH);
         String endMonth = toReportMonth(year, MAX_MONTH);
 
+        List<IndicatorLevelRow> rows = indicatorLevelQueryRepository.fetchIndicatorLevels(
+                startMonth, endMonth, orgId);
+        List<Long> planReportIndicatorIds = rows.stream()
+                .map(IndicatorLevelRow::planReportIndicatorId)
+                .distinct()
+                .toList();
+        Map<Long, List<IndicatorAttachmentItem>> attachmentsByPriId =
+                indicatorLevelQueryRepository.fetchAttachments(planReportIndicatorIds);
+        if (attachmentsByPriId == null) {
+            attachmentsByPriId = Map.of();
+        }
+
         // 同一指标同月多轮上报取行序靠后的一条（SQL ORDER BY 保证行序即时间序）
         Map<Long, IndicatorLevelItemDTO> latestByIndicator = new LinkedHashMap<>();
-        for (IndicatorLevelRow row : indicatorLevelQueryRepository.fetchIndicatorLevels(
-                startMonth, endMonth, orgId)) {
+        for (IndicatorLevelRow row : rows) {
             int rowMonth = monthOf(row.reportMonth());
             if (month != null && rowMonth != month) {
                 continue;
             }
-            latestByIndicator.put(row.indicatorId(), toItem(row, rowMonth));
+            latestByIndicator.put(row.indicatorId(), toItem(row, rowMonth, attachmentsByPriId));
         }
 
         return IndicatorLevelsResponseDTO.builder()
@@ -103,8 +116,17 @@ public class IndicatorLevelService {
                 "无权查看组织 " + requestedOrgId + " 的鉴定明细（职能视角仅可查本部门及归口学院，学院视角仅可查本院）");
     }
 
-    private static IndicatorLevelItemDTO toItem(IndicatorLevelRow row, int month) {
+    private static IndicatorLevelItemDTO toItem(
+            IndicatorLevelRow row, int month, Map<Long, List<IndicatorAttachmentItem>> attachmentsByPriId) {
         String level = row.appraisalLevel() != null ? row.appraisalLevel() : row.selfRating();
+        List<IndicatorAttachmentDTO> attachments = attachmentsByPriId
+                .getOrDefault(row.planReportIndicatorId(), List.of())
+                .stream()
+                .map(item -> IndicatorAttachmentDTO.builder()
+                        .name(item.name())
+                        .url(item.url())
+                        .build())
+                .toList();
         return IndicatorLevelItemDTO.builder()
                 .indicatorId(row.indicatorId())
                 .indicatorName(row.indicatorName())
@@ -112,6 +134,9 @@ public class IndicatorLevelService {
                 .selfRating(row.selfRating())
                 .appraisalLevel(row.appraisalLevel())
                 .level(level)
+                .description(row.description())
+                .functionalOrgName(row.functionalOrgName())
+                .attachments(attachments)
                 .build();
     }
 

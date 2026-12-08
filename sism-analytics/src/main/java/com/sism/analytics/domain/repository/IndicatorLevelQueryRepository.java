@@ -1,6 +1,7 @@
 package com.sism.analytics.domain.repository;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * IndicatorLevelQueryRepository - 行级「鉴定明细」查询（2026-11-27 新增）。
@@ -26,6 +27,18 @@ public interface IndicatorLevelQueryRepository {
     List<IndicatorLevelRow> fetchIndicatorLevels(String startMonth, String endMonth, Long targetOrgId);
 
     /**
+     * 批量查询上报附件的 name/url，按 plan_report_indicator_id 分组（2026-12-08 新增）。
+     *
+     * <p>只查未软删附件；URL 口径与填报侧一致：
+     * COALESCE(NULLIF(public_url, ''), '/api/v1/attachments/{id}/download')。
+     * 入参为空时直接返回空 Map，不发 SQL。</p>
+     *
+     * @param planReportIndicatorIds 主查询命中的 plan_report_indicator.id 集合
+     * @return key = plan_report_indicator.id，value = 按 sort_order/id 升序的附件列表
+     */
+    Map<Long, List<IndicatorAttachmentItem>> fetchAttachments(List<Long> planReportIndicatorIds);
+
+    /**
      * 归口判定（2026-11-29）：是否存在「指标 target = 该学院，且指标所在计划的
      * functional_org_id = 该职能部门」的在用指标。
      *
@@ -43,15 +56,31 @@ public interface IndicatorLevelQueryRepository {
     /**
      * 行级鉴定明细。
      *
-     * @param selfRating     自评等级（AHEAD/NORMAL/DELAYED；可能为 null）
-     * @param appraisalLevel 上级鉴定等级（AHEAD/NORMAL/DELAYED；可能为 null）
+     * @param planReportIndicatorId 上报记录 ID（仅用于关联附件，不对外暴露）
+     * @param selfRating            自评等级（AHEAD/NORMAL/DELAYED；可能为 null）
+     * @param appraisalLevel        上级鉴定等级（AHEAD/NORMAL/DELAYED；可能为 null）
+     * @param description           本月完成情况描述（plan_report_indicator.description）
+     * @param functionalOrgName     归口职能部门名称（上报月优先 plan_report.functional_org_id，
+     *                              未上报月回退 指标→sys_task→plan.functional_org_id）
      */
     record IndicatorLevelRow(
+            long planReportIndicatorId,
             long indicatorId,
             String indicatorName,
             String reportMonth,
             String selfRating,
-            String appraisalLevel
+            String appraisalLevel,
+            String description,
+            String functionalOrgName
     ) {
+        /** 兼容旧调用的 5 参构造器（无附件与描述扩展字段）。 */
+        public IndicatorLevelRow(long indicatorId, String indicatorName, String reportMonth,
+                                 String selfRating, String appraisalLevel) {
+            this(0L, indicatorId, indicatorName, reportMonth, selfRating, appraisalLevel, null, null);
+        }
+    }
+
+    /** 上报附件（对外只暴露 name/url）。 */
+    record IndicatorAttachmentItem(String name, String url) {
     }
 }

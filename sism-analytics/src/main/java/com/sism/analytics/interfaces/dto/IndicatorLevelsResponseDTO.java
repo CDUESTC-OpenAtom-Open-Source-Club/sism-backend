@@ -58,5 +58,28 @@ public class IndicatorLevelsResponseDTO {
 
         @Schema(description = "有效等级（鉴定优先自评：COALESCE(appraisal_level, self_rating)，可能为空）")
         private String level;
+
+        @Schema(description = "本月完成情况描述（plan_report_indicator.description，可能为空）")
+        private String description;
+
+        @Schema(description = "归口职能部门名称（上报月取 plan_report.functional_org_id，未上报月回退计划归口）")
+        private String functionalOrgName;
+
+        @Schema(description = "上报附件（按 sort_order 升序；无附件为空列表）")
+        private List<IndicatorAttachmentDTO> attachments;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "指标明细行附件")
+    public static class IndicatorAttachmentDTO {
+
+        @Schema(description = "附件原始文件名")
+        private String name;
+
+        @Schema(description = "附件下载地址（优先 public_url，未配置时用 /api/v1/attachments/{id}/download）")
+        private String url;
     }
 }

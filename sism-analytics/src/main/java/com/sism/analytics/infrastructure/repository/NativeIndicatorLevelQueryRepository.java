@@ -1,16 +1,21 @@
 package com.sism.analytics.infrastructure.repository;
 
 import com.sism.analytics.domain.repository.IndicatorLevelQueryRepository;
+import com.sism.analytics.domain.repository.IndicatorLevelQueryRepository.IndicatorAttachmentItem;
+import com.sism.analytics.domain.repository.IndicatorLevelQueryRepository.IndicatorLevelRow;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.springframework.stereotype.Repository;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Repository
 public class NativeIndicatorLevelQueryRepository implements IndicatorLevelQueryRepository {
 
-    private static final int INDICATOR_LEVEL_COLUMN_COUNT = 5;
+    private static final int INDICATOR_LEVEL_COLUMN_COUNT = 8;
 
     private static final String STATUS_APPROVED = "APPROVED";
     private static final String INDICATOR_STATUS_DISTRIBUTED = "DISTRIBUTED";
@@ -23,11 +28,14 @@ public class NativeIndicatorLevelQueryRepository implements IndicatorLevelQueryR
      */
     private static final String SQL_INDICATOR_LEVELS_BASE = """
             SELECT
+                pri.id,
                 pri.indicator_id,
                 i.indicator_desc,
                 pr.report_month,
                 pri.self_rating,
-                pri.appraisal_level
+                pri.appraisal_level,
+                pri.description,
+                COALESCE(NULLIF(report_org.name, ''), NULLIF(plan_org.name, '')) AS functional_org_name
             FROM public.plan_report pr
             INNER JOIN public.plan_report_indicator pri
                     ON pri.report_id = pr.id
@@ -35,9 +43,30 @@ public class NativeIndicatorLevelQueryRepository implements IndicatorLevelQueryR
                     ON i.id = pri.indicator_id
                    AND COALESCE(i.is_deleted, false) = false
                    AND i.status = :distributedStatus
+            LEFT JOIN public.sys_org report_org
+                   ON report_org.id = pr.functional_org_id
+            LEFT JOIN public.sys_task t
+                   ON t.task_id = i.task_id
+            LEFT JOIN public.plan p
+                   ON p.id = t.plan_id
+            LEFT JOIN public.sys_org plan_org
+                   ON plan_org.id = p.functional_org_id
             WHERE pr.report_month BETWEEN :startMonth AND :endMonth
               AND pr.status = :approvedStatus
               AND pr.is_deleted = false
+            """;
+
+    /** 附件查询：只用未软删附件，URL 口径与填报侧 JdbcPlanReportIndicatorRepository 一致。 */
+    private static final String SQL_INDICATOR_LEVEL_ATTACHMENTS = """
+            SELECT pria.plan_report_indicator_id,
+                   a.original_name,
+                   COALESCE(NULLIF(a.public_url, ''), CONCAT('/api/v1/attachments/', a.id, '/download')) AS url
+            FROM public.plan_report_indicator_attachment pria
+            INNER JOIN public.attachment a
+                    ON a.id = pria.attachment_id
+                   AND COALESCE(a.is_deleted, false) = false
+            WHERE pria.plan_report_indicator_id IN (:ids)
+            ORDER BY pria.plan_report_indicator_id ASC, pria.sort_order ASC, pria.id ASC
             """;
 
     @PersistenceContext
@@ -60,7 +89,7 @@ public class NativeIndicatorLevelQueryRepository implements IndicatorLevelQueryR
         }
 
         List<Object[]> rows = query.getResultList();
-        List<IndicatorLevelRow> result = new java.util.ArrayList<>(rows.size());
+        List<IndicatorLevelRow> result = new ArrayList<>(rows.size());
         for (Object[] row : rows) {
             if (row == null || row.length != INDICATOR_LEVEL_COLUMN_COUNT) {
                 throw new IllegalStateException("Unexpected column count for indicator levels: expected "
@@ -68,11 +97,34 @@ public class NativeIndicatorLevelQueryRepository implements IndicatorLevelQueryR
             }
             result.add(new IndicatorLevelRow(
                     toLong(row[0]),
-                    row[1] == null ? null : row[1].toString(),
+                    toLong(row[1]),
                     row[2] == null ? null : row[2].toString(),
-                    toNullableString(row[3]),
-                    toNullableString(row[4])
+                    row[3] == null ? null : row[3].toString(),
+                    toNullableString(row[4]),
+                    toNullableString(row[5]),
+                    toNullableString(row[6]),
+                    toNullableString(row[7])
             ));
+        }
+        return result;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public Map<Long, List<IndicatorAttachmentItem>> fetchAttachments(List<Long> planReportIndicatorIds) {
+        if (planReportIndicatorIds == null || planReportIndicatorIds.isEmpty()) {
+            return Map.of();
+        }
+        List<Object[]> rows = entityManager.createNativeQuery(SQL_INDICATOR_LEVEL_ATTACHMENTS)
+                .setParameter("ids", planReportIndicatorIds)
+                .getResultList();
+        Map<Long, List<IndicatorAttachmentItem>> result = new LinkedHashMap<>();
+        for (Object[] row : rows) {
+            long indicatorRowId = toLong(row[0]);
+            result.computeIfAbsent(indicatorRowId, ignored -> new ArrayList<>())
+                    .add(new IndicatorAttachmentItem(
+                            row[1] == null ? null : row[1].toString(),
+                            row[2] == null ? null : row[2].toString()));
         }
         return result;
     }
