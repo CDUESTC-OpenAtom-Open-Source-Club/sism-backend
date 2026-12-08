@@ -18,7 +18,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
@@ -402,8 +401,8 @@ class AuthServiceTest {
     }
 
     @Test
-    @DisplayName("Should force password change when must_change_password flag is set")
-    void shouldForcePasswordChangeWhenFlagSet() {
+    @DisplayName("Should issue normal tokens even when must_change_password flag is set")
+    void shouldIssueNormalTokensWhenMustChangeFlagSet() {
         LoginRequest request = new LoginRequest();
         request.setAccount("testuser");
         request.setPassword("password123");
@@ -413,25 +412,27 @@ class AuthServiceTest {
 
         when(userRepository.findByUsername("testuser")).thenReturn(Optional.of(user));
         when(passwordEncoder.matches("password123", "encodedPassword")).thenReturn(true);
-        when(jwtTokenService.generateChangePasswordToken(user)).thenReturn("change.token");
-        when(jwtTokenService.getChangeTokenExpirationSeconds()).thenReturn(7200L);
+        SysOrg org = SysOrg.create("战略发展部", OrgType.admin);
+        org.setId(35L);
+        when(organizationRepository.findById(35L)).thenReturn(Optional.of(org));
+        when(jwtTokenService.generateToken(eq(user), anyList())).thenReturn("jwt.token.here");
+        when(jwtTokenService.generateRefreshToken(eq(user), anyList())).thenReturn("jwt.refresh.here");
 
         LoginResponse response = authService.login(request);
 
-        assertTrue(response.isForcePasswordChange());
-        assertEquals("change.token", response.getChangePasswordToken());
-        // 不发放业务令牌
-        assertNull(response.getToken());
-        assertNull(response.getAccessToken());
-        assertNull(response.getRefreshToken());
-        verify(jwtTokenService, never()).generateToken(any(), anyList());
-        verify(jwtTokenService, never()).generateRefreshToken(any(), anyList());
+        assertFalse(response.isForcePasswordChange());
+        assertNull(response.getChangePasswordToken());
+        assertEquals("jwt.token.here", response.getToken());
+        assertEquals("jwt.token.here", response.getAccessToken());
+        assertEquals("jwt.refresh.here", response.getRefreshToken());
+        verify(jwtTokenService, never()).generateChangePasswordToken(any());
+        verify(jwtTokenService).generateToken(eq(user), anyList());
+        verify(jwtTokenService).generateRefreshToken(eq(user), anyList());
     }
 
     @Test
-    @DisplayName("Should force password change when password is older than max age")
-    void shouldForcePasswordChangeWhenPasswordExpired() {
-        ReflectionTestUtils.setField(authService, "passwordMaxAgeDays", 90);
+    @DisplayName("Should issue normal tokens even when password is older than 90 days")
+    void shouldIssueNormalTokensWhenPasswordOlderThan90Days() {
         LoginRequest request = new LoginRequest();
         request.setAccount("testuser");
         request.setPassword("password123");
@@ -441,18 +442,25 @@ class AuthServiceTest {
 
         when(userRepository.findByUsername("testuser")).thenReturn(Optional.of(user));
         when(passwordEncoder.matches("password123", "encodedPassword")).thenReturn(true);
-        when(jwtTokenService.generateChangePasswordToken(user)).thenReturn("change.token");
+        SysOrg org = SysOrg.create("战略发展部", OrgType.admin);
+        org.setId(35L);
+        when(organizationRepository.findById(35L)).thenReturn(Optional.of(org));
+        when(jwtTokenService.generateToken(eq(user), anyList())).thenReturn("jwt.token.here");
+        when(jwtTokenService.generateRefreshToken(eq(user), anyList())).thenReturn("jwt.refresh.here");
 
         LoginResponse response = authService.login(request);
 
-        assertTrue(response.isForcePasswordChange());
-        assertNull(response.getAccessToken());
+        assertFalse(response.isForcePasswordChange());
+        assertNull(response.getChangePasswordToken());
+        assertEquals("jwt.token.here", response.getToken());
+        assertEquals("jwt.token.here", response.getAccessToken());
+        assertEquals("jwt.refresh.here", response.getRefreshToken());
+        verify(jwtTokenService, never()).generateChangePasswordToken(any());
     }
 
     @Test
-    @DisplayName("Should return normal tokens when password is within max age")
+    @DisplayName("Should return normal tokens when password is fresh")
     void shouldReturnNormalTokensWhenPasswordFresh() {
-        ReflectionTestUtils.setField(authService, "passwordMaxAgeDays", 90);
         LoginRequest request = new LoginRequest();
         request.setAccount("testuser");
         request.setPassword("password123");
@@ -475,9 +483,8 @@ class AuthServiceTest {
     }
 
     @Test
-    @DisplayName("Should disable expiry check when max age is zero")
-    void shouldDisableExpiryCheckWhenMaxAgeZero() {
-        ReflectionTestUtils.setField(authService, "passwordMaxAgeDays", 0);
+    @DisplayName("Should issue normal tokens for long-lived password without expiry check")
+    void shouldIssueNormalTokensForLongLivedPassword() {
         LoginRequest request = new LoginRequest();
         request.setAccount("testuser");
         request.setPassword("password123");
