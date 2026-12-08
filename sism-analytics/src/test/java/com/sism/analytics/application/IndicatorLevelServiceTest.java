@@ -1,6 +1,7 @@
 package com.sism.analytics.application;
 
 import com.sism.analytics.domain.repository.IndicatorLevelQueryRepository;
+import com.sism.analytics.domain.repository.IndicatorLevelQueryRepository.IndicatorAttachmentItem;
 import com.sism.analytics.domain.repository.IndicatorLevelQueryRepository.IndicatorLevelRow;
 import com.sism.analytics.interfaces.dto.IndicatorLevelsResponseDTO;
 import org.junit.jupiter.api.DisplayName;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -88,6 +90,42 @@ class IndicatorLevelServiceTest {
 
         verify(queryRepository, times(2)).fetchIndicatorLevels("202601", "202612", 57L);
         verify(queryRepository).fetchIndicatorLevels("202601", "202612", 66L);
+        verify(queryRepository, times(3)).fetchAttachments(List.of());
         verifyNoMoreInteractions(queryRepository);
+    }
+
+    @Test
+    @DisplayName("DTO 映射：description/functionalOrgName/attachments 从行与附件查询透传")
+    void extendedFieldsShouldBeMapped() {
+        when(queryRepository.fetchIndicatorLevels("202601", "202612", 57L)).thenReturn(List.of(
+                new IndicatorLevelRow(111L, 1L, "指标1", "202611", "DELAYED", "NORMAL",
+                        "本月完成方案初稿", "教务处")));
+        when(queryRepository.fetchAttachments(List.of(111L))).thenReturn(Map.of(111L, List.of(
+                new IndicatorAttachmentItem("方案.pdf", "https://example.test/files/1"))));
+
+        IndicatorLevelsResponseDTO response = service.getIndicatorLevels(
+                2026, 11, 57L, DashboardScope.full());
+
+        var item = response.getItems().get(0);
+        assertEquals("本月完成方案初稿", item.getDescription());
+        assertEquals("教务处", item.getFunctionalOrgName());
+        assertEquals(1, item.getAttachments().size());
+        assertEquals("方案.pdf", item.getAttachments().get(0).getName());
+        assertEquals("https://example.test/files/1", item.getAttachments().get(0).getUrl());
+    }
+
+    @Test
+    @DisplayName("无附件时 attachments 为空列表，description/functionalOrgName 允许为空")
+    void absentOptionalFieldsShouldBeMappedToNullAndEmptyList() {
+        when(queryRepository.fetchIndicatorLevels("202601", "202612", 57L)).thenReturn(List.of(
+                new IndicatorLevelRow(222L, 2L, "指标2", "202611", null, "AHEAD", null, null)));
+
+        IndicatorLevelsResponseDTO response = service.getIndicatorLevels(
+                2026, 11, 57L, DashboardScope.full());
+
+        var item = response.getItems().get(0);
+        assertNull(item.getDescription());
+        assertNull(item.getFunctionalOrgName());
+        assertTrue(item.getAttachments().isEmpty());
     }
 }

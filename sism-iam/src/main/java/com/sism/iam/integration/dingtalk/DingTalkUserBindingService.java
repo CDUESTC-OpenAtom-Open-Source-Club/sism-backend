@@ -115,8 +115,12 @@ public class DingTalkUserBindingService {
         try {
             dingTalkUserId = dingTalkClient.getUserIdByUnionId(snsUser.unionId());
         } catch (DingTalkApiException ex) {
+            // 企业外钉钉号在 getbyunionid 时钉钉返回 errcode=60121（查无此人），
+            // 与未绑定统一报未开通，避免误导用户刷新二维码重试
             log.warn("DingTalk getbyunionid failed for unionId={}: {}", snsUser.unionId(), ex.getMessage());
-            throw new AuthenticationException("DINGTALK_QR_AUTH_FAILED", "扫码登录失败，请刷新二维码重试");
+            throw new AuthenticationException(
+                    "DINGTALK_UNBOUND",
+                    "尚未开通本系统账号，请联系系统管理员开通");
         }
 
         // 同一企业下扫码用户的 userid 正常都能查到；查不到说明该钉钉人不在本企业通讯录内
