@@ -48,7 +48,9 @@ VALUES
     (58, '商学院', 'academic', true, 23, NOW(), NOW(), 35, 2, false),
     (59, '文理学院', 'academic', true, 24, NOW(), NOW(), 35, 2, false),
     (60, '艺术与科技学院', 'academic', true, 25, NOW(), NOW(), 35, 2, false),
-    (61, '航空学院', 'academic', true, 26, NOW(), NOW(), 35, 2, false)
+    (61, '航空学院', 'academic', true, 26, NOW(), NOW(), 35, 2, false),
+
+    (1000, '超级管理员', 'admin', true, 9999, NOW(), NOW(), NULL, 1, false)
 ON CONFLICT (id) DO UPDATE
 SET
     name = EXCLUDED.name,
