@@ -266,13 +266,16 @@ public class RoleManagementController {
 
     // ========== 内部辅助方法 ==========
 
+    private static final long STRATEGY_ORG_ID = 35L;
+
     private boolean hasAdminOrgAccess(CurrentUser currentUser) {
         if (currentUser == null || currentUser.getOrgId() == null) {
             return false;
         }
 
         return organizationRepository.findById(currentUser.getOrgId())
-                .map(org -> org.getType() == OrgType.admin)
+                .map(org -> org.getType() == OrgType.admin
+                        && Long.valueOf(STRATEGY_ORG_ID).equals(org.getId()))
                 .orElse(false);
     }
 
