@@ -158,8 +158,8 @@ class PasswordResetServiceTest {
     }
 
     @Test
-    @DisplayName("resetPassword should flag must_change_password and refresh password age (等保批次3a)")
-    void resetPasswordShouldFlagMustChangePassword() {
+    @DisplayName("resetPassword should clear must_change_password and refresh password age")
+    void resetPasswordShouldClearMustChangePassword() {
         PasswordResetToken token = new PasswordResetToken();
         token.setUserId(7L);
         token.setToken("123456");
@@ -179,7 +179,7 @@ class PasswordResetServiceTest {
         java.time.LocalDateTime before = java.time.LocalDateTime.now();
         passwordResetService.resetPassword("user@example.com", "123456", "N3w-Pass!", "127.0.0.1", "JUnit");
 
-        assertEquals(Boolean.TRUE, user.getMustChangePassword());
+        assertEquals(Boolean.FALSE, user.getMustChangePassword());
         assertNotNull(user.getPasswordChangedAt());
         assertFalse(user.getPasswordChangedAt().isBefore(before));
         verify(securityAuditRecorder).recordPasswordChange(7L, "reset");

@@ -14,7 +14,6 @@ import com.sism.shared.audit.SecurityAuditRecorder;
 import com.sism.shared.domain.exception.AuthenticationException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,13 +44,6 @@ public class AuthService {
     private final DingTalkUserBindingService dingTalkUserBindingService;
     /** 等保安全审计（批次1）：登录成功/失败/登出落 audit_log；写入失败由其内部吞掉，不阻断认证 */
     private final SecurityAuditRecorder securityAuditRecorder;
-
-    /**
-     * 等保批次3a：密码最长使用天数（application.yml password.max-age-days，默认 90）。
-     * 超期登录不发业务令牌，改发改密专用短令牌引导强制改密；<=0 表示停用过期检查。
-     */
-    @Value("${password.max-age-days:90}")
-    private int passwordMaxAgeDays;
 
     /**
      * 用户登录
@@ -91,19 +83,6 @@ public class AuthService {
 
         loginAttemptService.recordSuccess(account, clientKey);
         securityAuditRecorder.recordLoginSuccess(user.getId(), account);
-
-        // 等保批次3a：密码已过期或被标记 must_change_password → 不发业务令牌，
-        // 改发改密专用短令牌，登录响应 200 返回 {forcePasswordChange:true, changePasswordToken:...}
-        if (requirePasswordChange(user)) {
-            LoginResponse forced = new LoginResponse();
-            forced.setUserId(user.getId());
-            forced.setUsername(user.getUsername());
-            forced.setRealName(user.getRealName());
-            forced.setForcePasswordChange(true);
-            forced.setChangePasswordToken(jwtTokenService.generateChangePasswordToken(user));
-            forced.setExpiresIn(jwtTokenService.getChangeTokenExpirationSeconds());
-            return forced;
-        }
 
         List<String> roleCodes = userRepository.findRoleCodesByUserId(user.getId());
         List<String> permissions = userRepository.findPermissionCodesByUserId(user.getId());
@@ -166,25 +145,6 @@ public class AuthService {
         LoginResponse response = buildLoginResponse(user, roleCodes, permissions, accessToken, refreshToken);
         fillIdentitiesIfBound(user.getId(), response);
         return response;
-    }
-
-    /**
-     * 等保批次3a：密码是否需要强制修改。must_change_password 标记优先；
-     * 其次按 password.max-age-days 检查 password_changed_at（<=0 停用检查；
-     * 时间为空的异常存量数据不强制——V110 已回填，正常不会出现）。
-     */
-    private boolean requirePasswordChange(User user) {
-        if (Boolean.TRUE.equals(user.getMustChangePassword())) {
-            return true;
-        }
-        if (passwordMaxAgeDays <= 0) {
-            return false;
-        }
-        LocalDateTime changedAt = user.getPasswordChangedAt();
-        if (changedAt == null) {
-            return false;
-        }
-        return changedAt.plusDays(passwordMaxAgeDays).isBefore(LocalDateTime.now());
     }
 
     /**

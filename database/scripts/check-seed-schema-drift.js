@@ -81,8 +81,61 @@ function normalizeColumnName(rawColumn) {
   return rawColumn.trim().replace(/^"|"$/g, "");
 }
 
+const SEED_FILE_NAME_PATTERN = /^[a-zA-Z0-9_-]+\.sql$/;
+const SQL_IDENTIFIER_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+
+const SCHEMA_QUERY_SQL = `
+SELECT
+    'TABLE' AS kind,
+    t.table_name,
+    '' AS column_name,
+    '' AS is_nullable,
+    '' AS column_default,
+    '' AS udt_name,
+    '' AS is_identity,
+    '' AS is_generated
+FROM information_schema.tables t
+WHERE t.table_schema = 'public'
+UNION ALL
+SELECT
+    'COLUMN' AS kind,
+    c.table_name,
+    c.column_name,
+    c.is_nullable,
+    COALESCE(c.column_default, ''),
+    COALESCE(c.udt_name, c.data_type),
+    COALESCE(c.is_identity, 'NO'),
+    COALESCE(c.is_generated, 'NEVER')
+FROM information_schema.columns c
+WHERE c.table_schema = 'public'
+ORDER BY 1, 2, 3;
+`;
+
+function resolveSeedFilePath(fileName) {
+  if (
+    typeof fileName !== "string" ||
+    !SEED_FILE_NAME_PATTERN.test(fileName) ||
+    path.basename(fileName) !== fileName
+  ) {
+    fail(`Invalid seed include file name: ${fileName}`);
+  }
+
+  const resolvedSeedDir = path.resolve(SEED_DIR);
+  const fullPath = path.resolve(resolvedSeedDir, fileName);
+  const relative = path.relative(resolvedSeedDir, fullPath);
+  if (
+    relative.startsWith("..") ||
+    path.isAbsolute(relative) ||
+    !fullPath.startsWith(resolvedSeedDir + path.sep)
+  ) {
+    fail(`Seed include path escapes seed directory: ${fileName}`);
+  }
+
+  return fullPath;
+}
+
 function parseSeedFile(fileName) {
-  const fullPath = path.join(SEED_DIR, fileName);
+  const fullPath = resolveSeedFilePath(fileName);
   const text = fs.readFileSync(fullPath, "utf8");
   const insertRegex =
     /INSERT\s+INTO\s+public\.([a-zA-Z0-9_]+)\s*\(([\s\S]*?)\)\s*(?:VALUES|SELECT|WITH)\b/gi;
@@ -116,62 +169,26 @@ function parseSeedFile(fileName) {
 }
 
 function querySchema(dbConfig, tableNames) {
-  const sql = `
-WITH target_tables AS (
-    SELECT unnest(string_to_array($$${tableNames.join(",")}$$, ',')) AS table_name
-)
-SELECT
-    'TABLE' AS kind,
-    t.table_name,
-    '' AS column_name,
-    '' AS is_nullable,
-    '' AS column_default,
-    '' AS udt_name,
-    '' AS is_identity,
-    '' AS is_generated
-FROM information_schema.tables t
-JOIN target_tables tt ON tt.table_name = t.table_name
-WHERE t.table_schema = 'public'
-UNION ALL
-SELECT
-    'COLUMN' AS kind,
-    c.table_name,
-    c.column_name,
-    c.is_nullable,
-    COALESCE(c.column_default, ''),
-    COALESCE(c.udt_name, c.data_type),
-    COALESCE(c.is_identity, 'NO'),
-    COALESCE(c.is_generated, 'NEVER')
-FROM information_schema.columns c
-JOIN target_tables tt ON tt.table_name = c.table_name
-WHERE c.table_schema = 'public'
-ORDER BY 1, 2, 3;
-`;
+  for (const tableName of tableNames) {
+    if (!SQL_IDENTIFIER_PATTERN.test(tableName)) {
+      fail(`Invalid table identifier: ${tableName}`);
+    }
+  }
 
-  const output = execFileSync(
-    "psql",
-    [
-      "--host",
-      dbConfig.host,
-      "--port",
-      dbConfig.port,
-      "--username",
-      dbConfig.username,
-      "--dbname",
-      dbConfig.dbname,
-      "-AtF",
-      "\t",
-      "-c",
-      sql,
-    ],
-    {
-      env: {
-        ...process.env,
-        PGPASSWORD: dbConfig.password,
-      },
-      encoding: "utf8",
+  const targetTableSet = new Set(tableNames);
+
+  const output = execFileSync("psql", ["-X", "-AtF", "\t"], {
+    input: SCHEMA_QUERY_SQL,
+    env: {
+      ...process.env,
+      PGHOST: dbConfig.host,
+      PGPORT: dbConfig.port,
+      PGUSER: dbConfig.username,
+      PGDATABASE: dbConfig.dbname,
+      PGPASSWORD: dbConfig.password,
     },
-  );
+    encoding: "utf8",
+  });
 
   const tableSet = new Set();
   const schemaByTable = new Map();
@@ -187,6 +204,10 @@ ORDER BY 1, 2, 3;
       isIdentity,
       isGenerated,
     ] = line.split("\t");
+
+    if (!targetTableSet.has(tableName)) {
+      continue;
+    }
 
     if (kind === "TABLE") {
       tableSet.add(tableName);

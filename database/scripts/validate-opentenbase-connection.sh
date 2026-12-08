@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 
+# 2026-12-08 凭据改 env 读取（安全扫描整改）
 # CLASSIFICATION: local or remote verification, read-only
 # Validate that the current DB_* settings can reach an OpenTenBase/PostgreSQL-
 # compatible endpoint and that Flyway can inspect the active migration chain.
@@ -48,7 +49,18 @@ if [[ "$DB_HOST" == "$DB_PORT" ]]; then
   DB_PORT="5432"
 fi
 
-export PGPASSWORD="$DB_PASSWORD_VALUE"
+# 凭据经 PGPASSFILE 传递（libpq 官方机制），避免口令出现在命令行与环境变量
+pgpass_escape() {
+  local raw="$1"
+  raw="${raw//\\/\\\\}"
+  raw="${raw//:/\\:}"
+  printf '%s' "$raw"
+}
+PGPASS_FILE="$(mktemp -t sism-pgpass-XXXXXX)"
+chmod 600 "$PGPASS_FILE"
+printf '*:*:*:%s:%s\n' "$(pgpass_escape "$DB_USERNAME_VALUE")" "$(pgpass_escape "$DB_PASSWORD_VALUE")" > "$PGPASS_FILE"
+export PGPASSFILE="$PGPASS_FILE"
+trap 'rm -f "$PGPASS_FILE"' EXIT
 
 echo "==> Validating DB endpoint"
 echo "JDBC URL: $DB_JDBC_URL"
@@ -68,21 +80,17 @@ echo "==> Running connection probe"
   --command "select now() as server_time;" \
   --command "select count(*) as flyway_history_tables from information_schema.tables where table_schema = 'public' and table_name = 'flyway_schema_history';"
 
+export DB_URL DB_USERNAME DB_PASSWORD
+
 echo "==> Running Flyway info"
 (
   cd "$ROOT_DIR"
-  DB_URL="$DB_JDBC_URL" \
-  DB_USERNAME="$DB_USERNAME_VALUE" \
-  DB_PASSWORD="$DB_PASSWORD_VALUE" \
   mvn -q -pl sism-main org.flywaydb:flyway-maven-plugin:9.22.3:info
 )
 
 echo "==> Running Flyway validate"
 (
   cd "$ROOT_DIR"
-  DB_URL="$DB_JDBC_URL" \
-  DB_USERNAME="$DB_USERNAME_VALUE" \
-  DB_PASSWORD="$DB_PASSWORD_VALUE" \
   mvn -q -pl sism-main org.flywaydb:flyway-maven-plugin:9.22.3:validate
 )
 
