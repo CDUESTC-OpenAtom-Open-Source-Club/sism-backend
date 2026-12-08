@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 
+# 2026-12-08 凭据改 env 读取（安全扫描整改）
 # CLASSIFICATION: local only, destructive
 # Rebuild a PostgreSQL-wire-compatible database from the active Flyway migration
 # chain, then reload the clean seed baseline.
@@ -54,7 +55,18 @@ if [[ "$DB_HOST" == "$DB_PORT" ]]; then
   DB_PORT="5432"
 fi
 
-export PGPASSWORD="$DB_PASSWORD_VALUE"
+# 凭据经 PGPASSFILE 传递（libpq 官方机制），避免口令出现在命令行与环境变量
+pgpass_escape() {
+  local raw="$1"
+  raw="${raw//\\/\\\\}"
+  raw="${raw//:/\\:}"
+  printf '%s' "$raw"
+}
+PGPASS_FILE="$(mktemp -t sism-pgpass-XXXXXX)"
+chmod 600 "$PGPASS_FILE"
+printf '*:*:*:%s:%s\n' "$(pgpass_escape "$DB_USERNAME_VALUE")" "$(pgpass_escape "$DB_PASSWORD_VALUE")" > "$PGPASS_FILE"
+export PGPASSFILE="$PGPASS_FILE"
+trap 'rm -f "$PGPASS_FILE"' EXIT
 
 BACKUP_STAMP="$(date +%Y%m%d_%H%M%S)"
 BACKUP_FILE="/tmp/${DB_NAME}_before_rebuild_${BACKUP_STAMP}.sql.gz"
@@ -89,12 +101,11 @@ createdb \
   --username "$DB_USERNAME_VALUE" \
   "$DB_NAME"
 
+export DB_URL DB_USERNAME DB_PASSWORD
+
 echo "==> Applying active Flyway migrations"
 (
   cd "$ROOT_DIR"
-  DB_URL="$DB_JDBC_URL" \
-  DB_USERNAME="$DB_USERNAME_VALUE" \
-  DB_PASSWORD="$DB_PASSWORD_VALUE" \
   ./mvnw -q org.flywaydb:flyway-maven-plugin:migrate \
     -Dflyway.locations="$FLYWAY_LOCATIONS"
 )

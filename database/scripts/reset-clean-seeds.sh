@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 
+# 2026-12-08 凭据改 env 读取（安全扫描整改）
 # CLASSIFICATION: local only, destructive
 # RISK: resets business tables and reloads clean seeds
 #
@@ -51,7 +52,18 @@ if [[ "$DB_HOST" == "$DB_PORT" ]]; then
   DB_PORT="5432"
 fi
 
-export PGPASSWORD="$DB_PASSWORD_VALUE"
+# 凭据经 PGPASSFILE 传递（libpq 官方机制），避免口令出现在命令行与环境变量
+pgpass_escape() {
+  local raw="$1"
+  raw="${raw//\\/\\\\}"
+  raw="${raw//:/\\:}"
+  printf '%s' "$raw"
+}
+PGPASS_FILE="$(mktemp -t sism-pgpass-XXXXXX)"
+chmod 600 "$PGPASS_FILE"
+printf '*:*:*:%s:%s\n' "$(pgpass_escape "$DB_USERNAME_VALUE")" "$(pgpass_escape "$DB_PASSWORD_VALUE")" > "$PGPASS_FILE"
+export PGPASSFILE="$PGPASS_FILE"
+trap 'rm -f "$PGPASS_FILE"' EXIT
 
 # run_sql <sql-file>：按可用执行器跑单个 SQL 文件
 run_sql() {

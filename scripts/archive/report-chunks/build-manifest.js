@@ -46,6 +46,22 @@ function extractKeywords(content, fallbackTitle, headings = [], metadataTags = [
   }).slice(0, 16)
 }
 
+const CHUNK_FILE_PATTERN = /^\d{4}-[a-zA-Z0-9._-]+\.md$/
+
+function resolveWithin(baseDir, ...segments) {
+  const resolvedBase = path.resolve(baseDir)
+  const resolvedTarget = path.resolve(resolvedBase, ...segments)
+  const relative = path.relative(resolvedBase, resolvedTarget)
+  if (
+    relative.startsWith('..') ||
+    path.isAbsolute(relative) ||
+    (resolvedTarget !== resolvedBase && !resolvedTarget.startsWith(resolvedBase + path.sep))
+  ) {
+    throw new Error(`路径越出允许目录: ${resolvedTarget}`)
+  }
+  return resolvedTarget
+}
+
 function ensureReportDirectory(reportDir) {
   if (!fs.existsSync(reportDir) || !fs.statSync(reportDir).isDirectory()) {
     throw new Error(`报告目录不存在: ${reportDir}`)
@@ -53,13 +69,13 @@ function ensureReportDirectory(reportDir) {
 }
 
 function collectChunks(reportDir, metadata) {
-  const chunksDir = path.join(reportDir, 'chunks')
+  const chunksDir = resolveWithin(reportDir, 'chunks')
   if (!fs.existsSync(chunksDir) || !fs.statSync(chunksDir).isDirectory()) {
     throw new Error(`chunks 目录不存在: ${chunksDir}`)
   }
 
   const files = fs.readdirSync(chunksDir)
-    .filter(file => /^\d{4}-.+\.md$/.test(file))
+    .filter(file => CHUNK_FILE_PATTERN.test(file) && path.basename(file) === file && !file.includes('..'))
     .sort((a, b) => a.localeCompare(b, 'en'))
 
   if (files.length === 0) {
@@ -67,7 +83,7 @@ function collectChunks(reportDir, metadata) {
   }
 
   return files.map(file => {
-    const absolutePath = path.join(chunksDir, file)
+    const absolutePath = resolveWithin(chunksDir, file)
     const content = fs.readFileSync(absolutePath, 'utf8')
     const lines = content.split(/\r?\n/)
     const titleLine = lines.find(line => /^(##|#)\s+/.test(line))
@@ -138,7 +154,7 @@ function main() {
     process.exit(1)
   }
 
-  const reportDir = path.resolve(process.cwd(), reportDirArg)
+  const reportDir = resolveWithin(process.cwd(), reportDirArg)
   const outputPath = buildManifest(reportDir)
   console.log(`manifest generated: ${outputPath}`)
 }
