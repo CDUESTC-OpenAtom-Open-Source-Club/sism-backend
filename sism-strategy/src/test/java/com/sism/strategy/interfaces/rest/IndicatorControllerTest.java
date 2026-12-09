@@ -55,6 +55,8 @@ class IndicatorControllerTest {
     private JpaTaskRepositoryInternal jpaTaskRepository;
     private JdbcTemplate jdbcTemplate;
     private NamedParameterJdbcTemplate namedParameterJdbcTemplate;
+    /** 2026-12-09（超管组织全量读）：列表读口径判定 mock，默认 false（维持按归属组织过滤） */
+    private com.sism.organization.application.OrgReadScopeResolver orgReadScopeResolver;
     private IndicatorController controller;
 
     @BeforeEach
@@ -65,6 +67,7 @@ class IndicatorControllerTest {
         jpaTaskRepository = mock(JpaTaskRepositoryInternal.class);
         jdbcTemplate = mock(JdbcTemplate.class);
         namedParameterJdbcTemplate = mock(NamedParameterJdbcTemplate.class);
+        orgReadScopeResolver = mock(com.sism.organization.application.OrgReadScopeResolver.class);
 
         controller = instantiateController();
 
@@ -83,10 +86,18 @@ class IndicatorControllerTest {
                 2L, "dept_user", "部门账号", null, orgId, java.util.List.of());
     }
 
+    /** 2026-12-09（超管组织全量读）：超管组织（sys_org id=1000, type='admin'）成员 */
+    private com.sism.shared.application.dto.CurrentUser adminOrgUser() {
+        return new com.sism.shared.application.dto.CurrentUser(
+                3L, "feidong", "超管组织成员", null, 1000L, java.util.List.of());
+    }
+
     @Test
     @DisplayName("2026-10-26 数据隔离（R13）：部门账号的指标列表按本部门过滤，不返回全量")
     void shouldScopeIndicatorListToCallerOrgForDepartmentUsers() {
         Indicator indicator = createIndicator(2004L, 41003L);
+        // 2026-12-09（超管组织全量读）：functional/academic 组织不走全量口径（显式断言过滤行为不变）
+        when(orgReadScopeResolver.isFullReadOrg(59L)).thenReturn(false);
         when(strategyApplicationService.getIndicatorsByVisibleOrg(eq(2026), eq(59L), eq(false), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(indicator), PageRequest.of(0, 20), 1));
 
@@ -94,6 +105,21 @@ class IndicatorControllerTest {
 
         verify(strategyApplicationService, never()).getIndicatorsByYear(anyInt(), any(Pageable.class));
         verify(strategyApplicationService).getIndicatorsByVisibleOrg(eq(2026), eq(59L), eq(false), any(Pageable.class));
+    }
+
+    @Test
+    @DisplayName("2026-12-09（超管组织全量读）：admin 组织成员的指标列表不按归属组织过滤，返回全量")
+    void shouldKeepFullVisibilityForAdminOrgUsers() {
+        Indicator indicator = createIndicator(2004L, 41003L);
+        when(orgReadScopeResolver.isFullReadOrg(1000L)).thenReturn(true);
+        when(strategyApplicationService.getIndicatorsByYear(2026, PageRequest.of(0, 20)))
+                .thenReturn(new PageImpl<>(List.of(indicator), PageRequest.of(0, 20), 1));
+
+        controller.listIndicators(0, 20, null, null, 2026, adminOrgUser());
+
+        verify(strategyApplicationService).getIndicatorsByYear(2026, PageRequest.of(0, 20));
+        verify(strategyApplicationService, never())
+                .getIndicatorsByVisibleOrg(any(), any(), anyBoolean(), any(Pageable.class));
     }
 
     @Test
@@ -284,7 +310,9 @@ class IndicatorControllerTest {
                     // 2026-11-05（学院指标直发改造）：组织维度校验依赖
                     com.sism.strategy.infrastructure.StrategyOrgProperties.class,
                     // 2026-11-05（R6-R9）：指标写入的组织维度授权守卫依赖
-                    com.sism.strategy.application.StrategyOrgWriteGuard.class
+                    com.sism.strategy.application.StrategyOrgWriteGuard.class,
+                    // 2026-12-09（超管组织全量读）：列表读口径的组织类型判定依赖
+                    com.sism.organization.application.OrgReadScopeResolver.class
             );
             Object userNotificationService = null;
             return constructor.newInstance(
@@ -326,7 +354,9 @@ class IndicatorControllerTest {
                     new com.sism.strategy.infrastructure.StrategyOrgProperties(),
                     // 2026-11-05（R6-R9）：组织维度授权守卫
                     new com.sism.strategy.application.StrategyOrgWriteGuard(
-                            new com.sism.strategy.infrastructure.StrategyOrgProperties())
+                            new com.sism.strategy.infrastructure.StrategyOrgProperties()),
+                    // 2026-12-09（超管组织全量读）：列表读口径判定（org.type=admin → 全量）
+                    orgReadScopeResolver
             );
         } catch (ReflectiveOperationException ex) {
             throw new IllegalStateException("Failed to create IndicatorController for test", ex);
