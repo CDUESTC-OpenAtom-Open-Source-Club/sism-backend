@@ -35,6 +35,9 @@ class TaskControllerTest {
     @Mock
     private com.sism.task.application.TaskMutationHistoryService taskMutationHistoryService;
 
+    @Mock
+    private com.sism.organization.application.OrgReadScopeResolver orgReadScopeResolver;
+
     @InjectMocks
     private TaskController taskController;
 
@@ -45,6 +48,8 @@ class TaskControllerTest {
         TaskResponse allowed = taskResponse(1L, 35L, 35L);
         TaskResponse createdByOrg = taskResponse(2L, 99L, 35L);
 
+        // 2026-12-09（超管组织全量读）：非 admin 组织维持按归属组织过滤（显式断言行为不变）
+        when(orgReadScopeResolver.isFullReadOrg(35L)).thenReturn(false);
         when(taskApplicationService.getAccessibleTasksByOrgId(35L)).thenReturn(List.of(allowed, createdByOrg));
 
         var response = taskController.getAllTasks(authentication);
@@ -54,6 +59,67 @@ class TaskControllerTest {
         assertEquals(2L, response.getBody().getData().get(1).getId());
         verify(taskApplicationService).getAccessibleTasksByOrgId(35L);
         verify(taskApplicationService, never()).getAllTasks();
+    }
+
+    @Test
+    void getAllTasksShouldReturnAllForAdminOrgMember() {
+        // 2026-12-09（超管组织全量读）：admin（校级）组织成员（如超管组织 1000）读全量，
+        // 不按归属组织收窄——角色码只有 ROLE_USER，全量口径完全由组织类型驱动。
+        Authentication authentication = authentication(11L, 1000L, "ROLE_USER");
+        when(orgReadScopeResolver.isFullReadOrg(1000L)).thenReturn(true);
+        when(taskApplicationService.getAllTasks()).thenReturn(List.of(
+                taskResponse(1L, 35L, 35L),
+                taskResponse(2L, 99L, 99L)
+        ));
+
+        var response = taskController.getAllTasks(authentication);
+
+        assertEquals(2, response.getBody().getData().size());
+        verify(taskApplicationService).getAllTasks();
+        verify(taskApplicationService, never()).getAccessibleTasksByOrgId(any());
+    }
+
+    @Test
+    void searchTasksShouldNotNarrowByOrgForAdminOrgMember() {
+        // 2026-12-09（超管组织全量读）：admin 组织成员搜索任务时 accessibleOrgId 传 null（不收窄）
+        Authentication authentication = authentication(11L, 1000L, "ROLE_USER");
+        when(orgReadScopeResolver.isFullReadOrg(1000L)).thenReturn(true);
+        PageResult<TaskResponse> pageResult = PageResult.of(List.of(taskResponse(1L, 35L, 35L)), 1, 0, 10);
+        when(taskApplicationService.searchTasks(any(), org.mockito.ArgumentMatchers.isNull()))
+                .thenReturn(pageResult);
+
+        var response = taskController.searchTasks(
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                "任务",
+                0,
+                10,
+                authentication);
+
+        assertEquals(1L, response.getBody().getData().getTotal());
+        verify(taskApplicationService).searchTasks(any(), org.mockito.ArgumentMatchers.isNull());
+        verify(orgReadScopeResolver).isFullReadOrg(1000L);
+    }
+
+    @Test
+    void getTasksByPlanIdShouldNotFilterForAdminOrgMember() {
+        // 2026-12-09（超管组织全量读）：by-plan 列表对 admin 组织成员不按归属组织过滤
+        Authentication authentication = authentication(11L, 1000L, "ROLE_USER");
+        when(orgReadScopeResolver.isFullReadOrg(1000L)).thenReturn(true);
+        when(taskApplicationService.getTasksByPlanId(100L)).thenReturn(List.of(
+                taskResponse(1L, 35L, 35L),
+                taskResponse(2L, 99L, 99L)
+        ));
+
+        var response = taskController.getTasksByPlanId(100L, authentication);
+
+        assertEquals(2, response.getBody().getData().size());
+        verify(taskApplicationService).getTasksByPlanId(100L);
     }
 
     @Test
