@@ -100,6 +100,12 @@ public class IndicatorController {
      * 只作用于读列表，写接口的组织维度收窄不受影响。
      */
     private final com.sism.organization.application.OrgReadScopeResolver orgReadScopeResolver;
+    /**
+     * 2026-12-10（年度开放兜底校验）：创建类写端点的目标年反查（只读）。
+     * 只接「创建新的未来年数据」的入口（创建指标 / 单条与批量分发）；
+     * 更新、审批、撤回、催办等编辑既有数据的端点不接（见各端点内注释）。
+     */
+    private final com.sism.shared.infrastructure.year.CycleYearResolver cycleYearResolver;
 
     @GetMapping
     @Operation(summary = "分页获取所有指标")
@@ -256,6 +262,10 @@ public class IndicatorController {
         // 兼容两种请求格式：
         // 1) 旧格式：indicatorName + departmentId
         // 2) 新格式：indicatorDesc + taskId + ownerOrgId + targetOrgId + parentIndicatorId
+        // 2026-12-10（年度开放兜底校验）：创建指标是「创建新的未来年数据」入口——
+        // 非战略发展部账号不能绕过前端年份门禁直建未来年指标；目标年按 taskId → cycleId
+        // 反查（都缺则解析不到 → 放行，交给既有业务校验）。编辑既有指标（PUT）不接此守卫。
+        assertYearOpenForCreate(currentUser, null, request.getTaskId(), request.getCycleId());
         String description = firstNonBlank(
                 request.getIndicatorDesc(),
                 request.getDescription(),
@@ -467,6 +477,9 @@ public class IndicatorController {
         // 战略部下发的核心指标（owner=战略部）只允许战略部成员改投；
         // 归属组织是本部门的指标照旧放行（职能部门维护本部门指标不受影响）。
         assertStrategyOwnedWrite(currentUser, resolveRealOwnerOrgId(id));
+        // 2026-12-10（年度开放兜底校验）：分发会在目标组织落地新指标，属「创建未来年数据」——
+        // 非战略发展部账号不能分发未来年指标；目标年按指标自身（indicator → task → plan → cycle）反查。
+        assertYearOpenForCreate(currentUser, id, null, null);
         Long resolvedTargetOrgId = targetOrgId;
         String resolvedCustomDesc = customDesc;
 
@@ -551,6 +564,11 @@ public class IndicatorController {
                     : item.getOwnerOrgId();
             assertStrategyOwnedWrite(currentUser, realOwnerOrgId);
         });
+        // 2026-12-10（年度开放兜底校验）：批量分发同单条分发口径，逐条判定目标年——
+        // 复用已有指标按指标反查、新建分支按任务反查；任一条命中未来年且账号
+        // 非战略发展部即整批拒绝（异常在第一条违规处抛出，不入分发链路）。
+        request.getIndicators().forEach(item -> assertYearOpenForCreate(
+                currentUser, item.getIndicatorId(), item.getTaskId(), null));
         List<BatchIndicatorDistributionApplicationService.ItemCommand> commands = request.getIndicators().stream()
                 .map(this::toBatchDistributionCommand)
                 .toList();
@@ -583,6 +601,37 @@ public class IndicatorController {
      */
     private void assertStrategyOwnedWrite(CurrentUser currentUser, Long ownerOrgId) {
         strategyOrgWriteGuard.assertOwnerOrgWriteAllowed(currentUser, ownerOrgId);
+    }
+
+    /**
+     * 2026-12-10（年度开放兜底校验）：创建类写端点的目标年判定。
+     *
+     * <p>口径与前端年份门禁一致：目标年 {@code <=} 当前自然年放行；未来年仅战略发展部角色
+     * （{@code ROLE_STRATEGY_DEPT_HEAD} / {@code ROLE_VICE_PRESIDENT}）放行；
+     * 年份解析不到（id 缺失 / 反查断链）放行——只拦未来年，不替代既有业务校验。
+     * 角色集合取登录态 authorities（与 {@code @PreAuthorize} 同源）。
+     *
+     * <p>只挂「创建新的未来年数据」的端点（创建指标 / 单条与批量分发）；
+     * 更新、审批、撤回、催办等编辑既有数据的端点一律不接——战略部提前下发的
+     * 未来年数据，职能部门照常填报维护，不受此守卫影响。
+     *
+     * @param currentUser 登录用户（null 按无角色处理）
+     * @param indicatorId 指标 id（复用已有指标分支优先按它反查）
+     * @param taskId      任务 id（新建分支）
+     * @param cycleId     周期 id（兜底入参）
+     */
+    private void assertYearOpenForCreate(CurrentUser currentUser, Long indicatorId, Long taskId, Long cycleId) {
+        Integer targetYear;
+        if (indicatorId != null) {
+            targetYear = cycleYearResolver.resolveByIndicatorId(indicatorId);
+        } else if (taskId != null) {
+            targetYear = cycleYearResolver.resolveByTaskId(taskId);
+        } else {
+            targetYear = cycleYearResolver.resolveByCycleId(cycleId);
+        }
+        com.sism.shared.domain.year.YearOpenGuard.assertYearOpen(
+                targetYear,
+                com.sism.shared.domain.year.YearOpenGuard.roleCodes(currentUser));
     }
 
     /**

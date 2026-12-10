@@ -41,6 +41,12 @@ public class TaskController {
      * 只作用于读列表端点，写接口的角色判定（{@link #isAdmin}）保持原样。
      */
     private final com.sism.organization.application.OrgReadScopeResolver orgReadScopeResolver;
+    /**
+     * 2026-12-10（年度开放兜底校验）：创建类写端点的目标年反查（只读）。
+     * 只接创建任务入口；激活 / 完成 / 取消 / 更新 / 删除属于编辑或状态流转类动作，
+     * 一律不接。
+     */
+    private final com.sism.shared.infrastructure.year.CycleYearResolver cycleYearResolver;
 
     @PostMapping
     @Operation(summary = "创建新任务", description = "创建战略任务，并为未来任务类型保留明确的任务类别语义。")
@@ -48,6 +54,10 @@ public class TaskController {
     public ResponseEntity<ApiResponse<TaskResponse>> createTask(
             @Valid @RequestBody CreateTaskRequest request,
             Authentication authentication) {
+        // 2026-12-10（年度开放兜底校验）：创建任务是「创建新的未来年数据」入口——
+        // 非战略发展部账号不能绕过前端年份门禁直建未来年任务；目标年按 planId → cycleId
+        // 反查（都缺则解析不到 → 放行，交给既有业务校验）。更新 / 状态流转端点不接此守卫。
+        assertYearOpenForCreate(authentication, request.getPlanId(), request.getCycleId());
         boolean admin = isAdmin(authentication);
         CurrentUser currentUser = admin ? null : requireCurrentUser(authentication);
         TaskResponse created = taskApplicationService.createTask(request, currentUser, admin);
@@ -321,6 +331,23 @@ public class TaskController {
                 .map(authority -> authority.getAuthority())
                 .anyMatch(authority -> "ROLE_VICE_PRESIDENT".equals(authority)
                         || "ROLE_STRATEGY_DEPT_HEAD".equals(authority));
+    }
+
+    /**
+     * 2026-12-10（年度开放兜底校验）：创建任务的目标年判定。
+     * 目标年 {@code <=} 当前自然年放行；未来年仅战略发展部角色
+     * （{@code ROLE_STRATEGY_DEPT_HEAD} / {@code ROLE_VICE_PRESIDENT}）放行；
+     * planId / cycleId 都缺或反查不到（含反查异常）放行，交给既有业务校验。
+     * 角色集合取登录态 authorities（与 {@link #isAdmin} 同源）。
+     */
+    private void assertYearOpenForCreate(Authentication authentication, Long planId, Long cycleId) {
+        Integer targetYear = planId != null
+                ? cycleYearResolver.resolveByPlanId(planId)
+                : cycleYearResolver.resolveByCycleId(cycleId);
+        com.sism.shared.domain.year.YearOpenGuard.assertYearOpen(
+                targetYear,
+                com.sism.shared.domain.year.YearOpenGuard.roleCodes(
+                        authentication == null ? null : authentication.getAuthorities()));
     }
 
     /**
