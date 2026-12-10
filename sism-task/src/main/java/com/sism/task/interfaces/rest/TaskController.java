@@ -35,6 +35,12 @@ public class TaskController {
 
     private final TaskApplicationService taskApplicationService;
     private final com.sism.task.application.TaskMutationHistoryService taskMutationHistoryService;
+    /**
+     * 2026-12-09（超管组织全量读）：列表读口径的组织类型判定。
+     * admin（校级）组织成员只读全量，与看板聚合层（DashboardScopeResolver）口径对齐；
+     * 只作用于读列表端点，写接口的角色判定（{@link #isAdmin}）保持原样。
+     */
+    private final com.sism.organization.application.OrgReadScopeResolver orgReadScopeResolver;
 
     @PostMapping
     @Operation(summary = "创建新任务", description = "创建战略任务，并为未来任务类型保留明确的任务类别语义。")
@@ -67,7 +73,8 @@ public class TaskController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<List<TaskResponse>>> getAllTasks(Authentication authentication) {
         List<TaskResponse> tasks;
-        if (isAdmin(authentication)) {
+        // 2026-12-09（超管组织全量读）：admin（校级）组织成员读全量，只影响本列表读端点
+        if (hasFullReadScope(authentication)) {
             tasks = taskApplicationService.getAllTasks();
         } else {
             CurrentUser currentUser = requireCurrentUser(authentication);
@@ -104,7 +111,8 @@ public class TaskController {
         queryRequest.setSize(size);
 
         Long accessibleOrgId = null;
-        if (!isAdmin(authentication)) {
+        // 2026-12-09（超管组织全量读）：admin（校级）组织成员不按归属组织收窄，只影响本列表读端点
+        if (!hasFullReadScope(authentication)) {
             CurrentUser currentUser = requireCurrentUser(authentication);
             if (currentUser.getOrgId() == null) {
                 throw new AuthorizationException("当前用户缺少组织信息，无法访问任务数据");
@@ -270,7 +278,8 @@ public class TaskController {
     }
 
     private List<TaskResponse> filterTasksByPermission(List<TaskResponse> tasks, Authentication authentication) {
-        if (isAdmin(authentication)) {
+        // 2026-12-09（超管组织全量读）：admin（校级）组织成员读全量，只影响 by-* 列表读端点
+        if (hasFullReadScope(authentication)) {
             return tasks;
         }
 
@@ -312,6 +321,22 @@ public class TaskController {
                 .map(authority -> authority.getAuthority())
                 .anyMatch(authority -> "ROLE_VICE_PRESIDENT".equals(authority)
                         || "ROLE_STRATEGY_DEPT_HEAD".equals(authority));
+    }
+
+    /**
+     * 2026-12-09（超管组织全量读）：读列表全量口径——有管理角色，或所属组织
+     * sys_org.type='admin'（校级管理组织，如超管组织 1000）。
+     *
+     * <p><b>只用于读列表端点</b>（getAllTasks / searchTasks / by-* 列表）：
+     * 写接口继续走 {@link #isAdmin} 的角色判定，写权限不因组织类型放宽——
+     * 超管组织成员是只读全校数据，不能借组织类型绕过写接口的组织归属校验。
+     */
+    private boolean hasFullReadScope(Authentication authentication) {
+        if (isAdmin(authentication)) {
+            return true;
+        }
+        CurrentUser currentUser = requireCurrentUser(authentication);
+        return orgReadScopeResolver.isFullReadOrg(currentUser.getOrgId());
     }
 
     private CurrentUser requireCurrentUser(Authentication authentication) {

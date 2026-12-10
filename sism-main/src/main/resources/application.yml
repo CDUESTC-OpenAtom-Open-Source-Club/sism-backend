@@ -156,9 +156,8 @@ auth:
 
 # 等保身份鉴别（批次3a）：密码有效期与改密专用令牌
 password:
-  # 密码最长使用天数，超期登录强制改密（不发业务 token）；存量账号自 V110 迁移执行日起算。
-  # 设为 0 或负数可停用过期检查。
-  max-age-days: ${PASSWORD_MAX_AGE_DAYS:90}
+  # 强制改密已停用（2026-12-08），保留配置位
+  max-age-days: ${PASSWORD_MAX_AGE_DAYS:0}
   # 改密专用短令牌时效（密码过期/must_change_password 登录时发放，2 小时）
   change-token-expiration-ms: ${PASSWORD_CHANGE_TOKEN_EXPIRATION_MS:7200000}
 

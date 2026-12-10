@@ -94,6 +94,12 @@ public class IndicatorController {
      * 判定基准是「指标当前的归属组织」，不是角色码——职能部门维护本部门指标不受影响。
      */
     private final com.sism.strategy.application.StrategyOrgWriteGuard strategyOrgWriteGuard;
+    /**
+     * 2026-12-09（超管组织全量读）：列表读口径的组织类型判定。
+     * admin（校级）组织成员只读全量，与看板聚合层（DashboardScopeResolver）口径对齐；
+     * 只作用于读列表，写接口的组织维度收窄不受影响。
+     */
+    private final com.sism.organization.application.OrgReadScopeResolver orgReadScopeResolver;
 
     @GetMapping
     @Operation(summary = "分页获取所有指标")
@@ -111,8 +117,12 @@ public class IndicatorController {
         // 战略发展部保留全量视图。
         Long callerOrgId = currentUser == null ? null : currentUser.getOrgId();
         // 2026-11-05（minor 口径统一）：战略部 org id 走统一兜底取法，不再硬编码 35
+        // 2026-12-09（超管组织全量读）：admin（校级）组织成员（如超管组织 1000）只读全量——
+        // 与看板聚合层（DashboardScopeResolver orgType=admin → full）口径对齐；
+        // functional/academic 组织照旧按归属组织过滤，写接口不受影响。
         boolean fullAccess = callerOrgId == null
-                || Objects.equals(callerOrgId, strategyOrgProperties.resolveStrategyOrgId());
+                || Objects.equals(callerOrgId, strategyOrgProperties.resolveStrategyOrgId())
+                || orgReadScopeResolver.isFullReadOrg(callerOrgId);
 
         if (!fullAccess) {
             indicatorPage = strategyApplicationService.getIndicatorsByVisibleOrg(year, callerOrgId, false, pageable);

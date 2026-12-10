@@ -127,10 +127,9 @@ public class PasswordResetService {
                 .orElseThrow(() -> new IllegalArgumentException("用户不存在"));
         user.setPassword(passwordEncoder.encode(newPassword));
         user.setTokenVersion(user.getTokenVersion() == null ? 1L : user.getTokenVersion() + 1L);
-        // 等保批次3a：重置密码起算新有效期；验证码经邮箱渠道下发，视同临时口令，
-        // 置 must_change_password 要求下次登录后再改一次（改密成功后清除）
+        // 2026-12-08 用户定案：取消邮箱重置后的强制改密标记
         user.setPasswordChangedAt(LocalDateTime.now());
-        user.setMustChangePassword(true);
+        user.setMustChangePassword(false);
         user.setUpdatedAt(LocalDateTime.now());
         user = userRepository.save(user);
         securityAuditRecorder.recordPasswordChange(user.getId(), "reset");
