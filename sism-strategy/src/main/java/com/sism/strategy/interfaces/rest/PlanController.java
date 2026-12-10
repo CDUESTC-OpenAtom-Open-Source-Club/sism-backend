@@ -34,6 +34,12 @@ public class PlanController {
 
     private final PlanApplicationService planApplicationService;
     private final StrategyApplicationService strategyApplicationService;
+    /**
+     * 2026-12-10（年度开放兜底校验）：创建类写端点的目标年反查（只读）。
+     * 只接创建规划入口；更新 / 发布 / 归档 / 审批 / 撤回 / 删除属于编辑或流程类
+     * 动作（数据已由创建入口把关），一律不接。
+     */
+    private final com.sism.shared.infrastructure.year.CycleYearResolver cycleYearResolver;
 
     @GetMapping
     @Operation(summary = "分页获取所有规划", description = "战略侧规划查询的主要入口点。")
@@ -71,7 +77,13 @@ public class PlanController {
     @PreAuthorize(PLAN_WRITE_ACCESS)
     @Operation(summary = "创建新规划", description = "战略侧创建规划批次的主要入口点。")
     public ResponseEntity<ApiResponse<PlanResponse>> createPlan(
-            @Valid @RequestBody com.sism.strategy.interfaces.dto.CreatePlanRequest request) {
+            @Valid @RequestBody com.sism.strategy.interfaces.dto.CreatePlanRequest request,
+            @AuthenticationPrincipal CurrentUser currentUser) {
+        // 2026-12-10（年度开放兜底校验）：创建规划是「创建新的未来年数据」入口——
+        // 非战略发展部账号不能绕过前端年份门禁直建未来年规划；目标年按 cycleId 反查。
+        // 更新（PUT）/发布/审批/撤回等编辑既有数据的端点不接此守卫：
+        // 战略部提前下发的未来年规划，职能部门照常走流程，不受影响。
+        assertYearOpenForCreate(currentUser, request.getCycleId());
         PlanResponse response = planApplicationService.createPlan(request);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
@@ -173,5 +185,16 @@ public class PlanController {
         return planApplicationService.getPlanByTaskId(taskId)
                 .map(plan -> ResponseEntity.ok(ApiResponse.success(plan)))
                 .orElse(ResponseEntity.ok(ApiResponse.error(404, "Plan not found for task: " + taskId)));
+    }
+
+    /**
+     * 2026-12-10（年度开放兜底校验）：创建规划的目标年判定。
+     * 目标年 {@code <=} 当前自然年放行；未来年仅战略发展部角色放行；cycleId 反查不到
+     * （含周期不存在 / 反查异常）放行，交给既有业务校验。角色集合取登录态 authorities。
+     */
+    private void assertYearOpenForCreate(CurrentUser currentUser, Long cycleId) {
+        com.sism.shared.domain.year.YearOpenGuard.assertYearOpen(
+                cycleYearResolver.resolveByCycleId(cycleId),
+                com.sism.shared.domain.year.YearOpenGuard.roleCodes(currentUser));
     }
 }

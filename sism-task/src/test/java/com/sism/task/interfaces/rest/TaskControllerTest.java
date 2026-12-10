@@ -38,6 +38,10 @@ class TaskControllerTest {
     @Mock
     private com.sism.organization.application.OrgReadScopeResolver orgReadScopeResolver;
 
+    /** 2026-12-10（年度开放兜底校验）：目标年反查 mock，未 stub 时返回 null → 放行兜底 */
+    @Mock
+    private com.sism.shared.infrastructure.year.CycleYearResolver cycleYearResolver;
+
     @InjectMocks
     private TaskController taskController;
 
@@ -202,6 +206,76 @@ class TaskControllerTest {
 
         assertTrue(error.getMessage().contains("不支持的任务类型"));
         verify(taskApplicationService, never()).searchTasks(any(), any());
+    }
+
+    // ==================== 2026-12-10（年度开放兜底校验）创建任务 ====================
+
+    /** 当前自然年 / 下一年由系统日期推导，测试不依赖运行时刻 */
+    private static int currentYear() {
+        return java.time.LocalDate.now().getYear();
+    }
+
+    private CreateTaskRequest createTaskRequest() {
+        CreateTaskRequest request = new CreateTaskRequest();
+        request.setName("提前下发任务");
+        request.setTaskType(TaskType.BASIC);
+        request.setPlanId(100L);
+        request.setCycleId(200L);
+        request.setOrgId(99L);
+        request.setCreatedByOrgId(35L);
+        return request;
+    }
+
+    @Test
+    void createTaskShouldRejectFutureYearForNonStrategyDeptUser() {
+        CreateTaskRequest request = createTaskRequest();
+        when(cycleYearResolver.resolveByPlanId(100L)).thenReturn(currentYear() + 1);
+
+        assertThrows(
+                com.sism.exception.BusinessConflictException.class,
+                () -> taskController.createTask(request, authentication(11L, 35L, "ROLE_REPORTER")));
+
+        verify(taskApplicationService, never()).createTask(any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    @Test
+    void createTaskShouldAllowFutureYearForStrategyDeptHead() {
+        CreateTaskRequest request = createTaskRequest();
+        when(cycleYearResolver.resolveByPlanId(100L)).thenReturn(currentYear() + 1);
+        when(taskApplicationService.createTask(eq(request), any(), eq(true)))
+                .thenReturn(taskResponse(1L, 99L, 35L));
+
+        var response = taskController.createTask(request, authentication(11L, 35L, "ROLE_STRATEGY_DEPT_HEAD"));
+
+        assertEquals(200, response.getStatusCode().value());
+        verify(taskApplicationService).createTask(eq(request), any(), eq(true));
+    }
+
+    @Test
+    void createTaskShouldAllowCurrentYearForNonStrategyDeptUser() {
+        CreateTaskRequest request = createTaskRequest();
+        when(cycleYearResolver.resolveByPlanId(100L)).thenReturn(currentYear());
+        when(taskApplicationService.createTask(eq(request), any(CurrentUser.class), eq(false)))
+                .thenReturn(taskResponse(1L, 99L, 35L));
+
+        var response = taskController.createTask(request, authentication(11L, 35L, "ROLE_REPORTER"));
+
+        assertEquals(200, response.getStatusCode().value());
+        verify(taskApplicationService).createTask(eq(request), any(CurrentUser.class), eq(false));
+    }
+
+    @Test
+    void createTaskShouldAllowWhenTargetYearUnresolvable() {
+        CreateTaskRequest request = createTaskRequest();
+        // 不 stub resolver → 返回 null（解析不到）→ 放行兜底
+        when(taskApplicationService.createTask(eq(request), any(CurrentUser.class), eq(false)))
+                .thenReturn(taskResponse(1L, 99L, 35L));
+
+        var response = taskController.createTask(request, authentication(11L, 35L, "ROLE_REPORTER"));
+
+        assertEquals(200, response.getStatusCode().value());
+        verify(cycleYearResolver).resolveByPlanId(100L);
+        verify(taskApplicationService).createTask(eq(request), any(CurrentUser.class), eq(false));
     }
 
     private Authentication authentication(Long userId, Long orgId, String authority) {
