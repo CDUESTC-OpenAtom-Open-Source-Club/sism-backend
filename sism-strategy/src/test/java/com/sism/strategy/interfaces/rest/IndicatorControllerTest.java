@@ -272,6 +272,132 @@ class IndicatorControllerTest {
         assertEquals(409, response.getStatusCode().value());
     }
 
+    // ==================== 2026-12-10（年度开放兜底校验）创建类写端点 ====================
+
+    /** 当前自然年 / 下一年由系统日期推导，测试不依赖运行时刻 */
+    private static int currentYear() {
+        return java.time.LocalDate.now().getYear();
+    }
+
+    private com.sism.shared.application.dto.CurrentUser userWithRoles(Long orgId, String... roleCodes) {
+        return new com.sism.shared.application.dto.CurrentUser(
+                9L, "tester", "Tester", null, orgId,
+                java.util.Arrays.stream(roleCodes)
+                        .map(org.springframework.security.core.authority.SimpleGrantedAuthority::new)
+                        .collect(java.util.stream.Collectors.toList()));
+    }
+
+    private void stubCycleYear(Long id, Integer year) {
+        when(jdbcTemplate.queryForList(anyString(), eq(Integer.class), eq(id)))
+                .thenReturn(year == null ? List.of() : List.of(year));
+    }
+
+    @Test
+    @DisplayName("年度兜底：非战略部账号 distribute 未来年指标 → 409 拒绝，不进入分发链路")
+    void shouldRejectDistributeOfFutureYearIndicatorForNonStrategyDeptUser() {
+        int nextYear = currentYear() + 1;
+        when(strategyApplicationService.getIndicatorById(3001L))
+                .thenReturn(createIndicator(3001L, 41003L));
+        stubCycleYear(3001L, nextYear);
+
+        assertThrows(
+                com.sism.exception.BusinessConflictException.class,
+                () -> controller.distributeIndicator(
+                        3001L, null, null, null, userWithRoles(59L, "ROLE_REPORTER")));
+
+        verify(strategyApplicationService, never()).distributeIndicator(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("年度兜底：战略发展部账号 distribute 未来年指标 → 放行")
+    void shouldAllowDistributeOfFutureYearIndicatorForStrategyDeptHead() {
+        int nextYear = currentYear() + 1;
+        when(strategyApplicationService.getIndicatorById(3002L))
+                .thenReturn(createIndicator(3002L, 41003L));
+        stubCycleYear(3002L, nextYear);
+        when(strategyApplicationService.distributeIndicator(eq(3002L), any(), any()))
+                .thenReturn(createIndicator(3002L, 41003L));
+
+        ResponseEntity<ApiResponse<IndicatorController.IndicatorResponse>> response =
+                controller.distributeIndicator(
+                        3002L, null, null, null, userWithRoles(35L, "ROLE_STRATEGY_DEPT_HEAD"));
+
+        assertEquals(200, response.getStatusCode().value());
+        verify(strategyApplicationService).distributeIndicator(eq(3002L), any(), any());
+    }
+
+    @Test
+    @DisplayName("年度兜底：非战略部账号 distribute 当年指标 → 放行")
+    void shouldAllowDistributeOfCurrentYearIndicatorForNonStrategyDeptUser() {
+        when(strategyApplicationService.getIndicatorById(3003L))
+                .thenReturn(createIndicator(3003L, 41003L));
+        stubCycleYear(3003L, currentYear());
+        when(strategyApplicationService.distributeIndicator(eq(3003L), any(), any()))
+                .thenReturn(createIndicator(3003L, 41003L));
+
+        ResponseEntity<ApiResponse<IndicatorController.IndicatorResponse>> response =
+                controller.distributeIndicator(
+                        3003L, null, null, null, userWithRoles(59L, "ROLE_REPORTER"));
+
+        assertEquals(200, response.getStatusCode().value());
+        verify(strategyApplicationService).distributeIndicator(eq(3003L), any(), any());
+    }
+
+    @Test
+    @DisplayName("年度兜底：目标年解析不到（断链草稿）→ 放行")
+    void shouldAllowDistributeWhenTargetYearUnresolvable() {
+        when(strategyApplicationService.getIndicatorById(3004L))
+                .thenReturn(createIndicator(3004L, 41003L));
+        // 不 stub queryForList → mock 返回 null → resolver 兜底 null → 放行
+        when(strategyApplicationService.distributeIndicator(eq(3004L), any(), any()))
+                .thenReturn(createIndicator(3004L, 41003L));
+
+        ResponseEntity<ApiResponse<IndicatorController.IndicatorResponse>> response =
+                controller.distributeIndicator(
+                        3004L, null, null, null, userWithRoles(59L, "ROLE_REPORTER"));
+
+        assertEquals(200, response.getStatusCode().value());
+        verify(strategyApplicationService).distributeIndicator(eq(3004L), any(), any());
+    }
+
+    @Test
+    @DisplayName("年度兜底：非战略部账号创建未来年任务下的指标 → 拒绝（taskId 反查）")
+    void shouldRejectCreateIndicatorForFutureYearTask() {
+        IndicatorController.CreateIndicatorRequest request = new IndicatorController.CreateIndicatorRequest();
+        request.setIndicatorDesc("提前下发指标");
+        request.setTaskId(41003L);
+        request.setOwnerOrgId(59L);
+        stubCycleYear(41003L, currentYear() + 1);
+
+        assertThrows(
+                com.sism.exception.BusinessConflictException.class,
+                () -> controller.createIndicator(request, userWithRoles(59L, "ROLE_REPORTER")));
+
+        verify(strategyApplicationService, never()).createIndicator(
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean());
+    }
+
+    @Test
+    @DisplayName("年度兜底：批量分发命中未来年任务（新建分支）→ 整批拒绝，不入分发链路")
+    void shouldRejectBatchDistributeOfFutureYearTaskForNonStrategyDeptUser() {
+        com.sism.strategy.interfaces.dto.BatchDistributeIndicatorsRequest request =
+                new com.sism.strategy.interfaces.dto.BatchDistributeIndicatorsRequest();
+        com.sism.strategy.interfaces.dto.BatchDistributeIndicatorsRequest.Item item =
+                new com.sism.strategy.interfaces.dto.BatchDistributeIndicatorsRequest.Item();
+        item.setIndicatorDesc("批量新建指标");
+        item.setTaskId(41003L);
+        item.setOwnerOrgId(59L);
+        item.setTargetOrgId(61L);
+        request.setIndicators(List.of(item));
+        stubCycleYear(41003L, currentYear() + 1);
+
+        assertThrows(
+                com.sism.exception.BusinessConflictException.class,
+                () -> controller.batchDistributeIndicators(request, userWithRoles(59L, "ROLE_REPORTER")));
+
+        verify(batchIndicatorDistributionApplicationService, never()).distribute(any());
+    }
+
     @Test
     @DisplayName("listIndicators should use named parameters for task and report lookups")
     void shouldUseNamedParameterQueriesForIndicatorAggregation() {
@@ -312,7 +438,9 @@ class IndicatorControllerTest {
                     // 2026-11-05（R6-R9）：指标写入的组织维度授权守卫依赖
                     com.sism.strategy.application.StrategyOrgWriteGuard.class,
                     // 2026-12-09（超管组织全量读）：列表读口径的组织类型判定依赖
-                    com.sism.organization.application.OrgReadScopeResolver.class
+                    com.sism.organization.application.OrgReadScopeResolver.class,
+                    // 2026-12-10（年度开放兜底校验）：目标年反查依赖
+                    com.sism.shared.infrastructure.year.CycleYearResolver.class
             );
             Object userNotificationService = null;
             return constructor.newInstance(
@@ -356,7 +484,10 @@ class IndicatorControllerTest {
                     new com.sism.strategy.application.StrategyOrgWriteGuard(
                             new com.sism.strategy.infrastructure.StrategyOrgProperties()),
                     // 2026-12-09（超管组织全量读）：列表读口径判定（org.type=admin → 全量）
-                    orgReadScopeResolver
+                    orgReadScopeResolver,
+                    // 2026-12-10（年度开放兜底校验）：目标年反查（真实实例打在 mocked jdbcTemplate 上，
+                    // 年度数据由各用例 stub jdbcTemplate.queryForList 控制）
+                    new com.sism.shared.infrastructure.year.CycleYearResolver(jdbcTemplate)
             );
         } catch (ReflectiveOperationException ex) {
             throw new IllegalStateException("Failed to create IndicatorController for test", ex);
