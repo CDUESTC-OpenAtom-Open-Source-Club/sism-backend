@@ -6,6 +6,11 @@ import com.sism.iam.application.dto.LoginResponse;
 import com.sism.iam.domain.user.User;
 import com.sism.iam.domain.user.UserRepository;
 import com.sism.iam.domain.user.UsernamePolicy;
+import com.sism.iam.integration.casdoor.CasdoorApiException;
+import com.sism.iam.integration.casdoor.CasdoorClient;
+import com.sism.iam.integration.casdoor.CasdoorProperties;
+import com.sism.iam.integration.casdoor.CasdoorUserBindingService;
+import com.sism.iam.integration.casdoor.domain.CasdoorUserBinding;
 import com.sism.iam.integration.dingtalk.DingTalkUserBindingService;
 import com.sism.iam.integration.dingtalk.domain.DingTalkUserBinding;
 import com.sism.organization.domain.OrganizationRepository;
@@ -44,6 +49,10 @@ public class AuthService {
     private final DingTalkUserBindingService dingTalkUserBindingService;
     /** 等保安全审计（批次1）：登录成功/失败/登出落 audit_log；写入失败由其内部吞掉，不阻断认证 */
     private final SecurityAuditRecorder securityAuditRecorder;
+    /** 学校统一身份认证（Casdoor）三件套：配置开关 / OAuth2 客户端 / 手动绑定解析 */
+    private final CasdoorClient casdoorClient;
+    private final CasdoorProperties casdoorProperties;
+    private final CasdoorUserBindingService casdoorUserBindingService;
 
     /**
      * 用户登录
@@ -204,6 +213,50 @@ public class AuthService {
         LoginResponse response = buildLoginResponse(user, roleCodes, permissions, accessToken, refreshToken);
         response.setIdentities(toIdentities(bindings));
         return response;
+    }
+
+    /**
+     * 学校统一身份认证（Casdoor）登录：授权码换取校内身份，按手动绑定的系统账号签发本系统令牌。
+     *
+     * <p>映射策略（2026-12-15 拍板）：手动一对一——绑定行由管理员预先维护，
+     * 未绑定的统一身份一律拒绝（CASDOOR_UNBOUND），绝不自动建号。
+     *
+     * <p>异常语义（与钉钉扫码登录对齐）：
+     * <ul>
+     *   <li>code 空白 → IllegalArgumentException（400）</li>
+     *   <li>集成未启用 → IllegalStateException（400，「统一身份认证未启用」）</li>
+     *   <li>换码失败 / userinfo 失败 / 学校服务不可达 → CASDOOR_AUTH_FAILED（401）</li>
+     *   <li>该统一身份未绑定系统账号 / 一号账号被停用 → CASDOOR_UNBOUND（401）</li>
+     * </ul>
+     */
+    @Transactional
+    public LoginResponse loginByCasdoor(String code) {
+        if (code == null || code.isBlank()) {
+            throw new IllegalArgumentException("统一身份授权码不能为空");
+        }
+        if (!casdoorProperties.isEnabled()) {
+            throw new IllegalStateException("统一身份认证未启用");
+        }
+
+        CasdoorClient.CasdoorUser casdoorUser;
+        try {
+            casdoorUser = casdoorClient.authorizeAndFetchUser(code);
+        } catch (CasdoorApiException e) {
+            log.warn("[Casdoor] 换码/取身份失败: {}", e.getMessage());
+            throw new AuthenticationException("CASDOOR_AUTH_FAILED", "统一身份认证失败，请重试");
+        }
+
+        CasdoorUserBinding binding = casdoorUserBindingService.resolveBySub(casdoorUser.sub());
+        User user = loadActiveUser(binding.getSysUserId());
+
+        List<String> roleCodes = userRepository.findRoleCodesByUserId(user.getId());
+        List<String> permissions = userRepository.findPermissionCodesByUserId(user.getId());
+        String accessToken = jwtTokenService.generateToken(user, roleCodes);
+        String refreshToken = jwtTokenService.generateRefreshToken(user, roleCodes);
+
+        log.info("[Casdoor] 统一身份登录成功: sub={}, dw={}, sysUserId={}",
+                casdoorUser.sub(), casdoorUser.dw(), user.getId());
+        return buildLoginResponse(user, roleCodes, permissions, accessToken, refreshToken);
     }
 
     /**
