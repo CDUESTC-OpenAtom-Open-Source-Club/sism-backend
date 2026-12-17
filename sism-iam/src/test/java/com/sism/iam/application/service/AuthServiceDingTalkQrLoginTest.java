@@ -4,6 +4,9 @@ import com.sism.iam.application.JwtTokenService;
 import com.sism.iam.application.dto.LoginResponse;
 import com.sism.iam.domain.user.User;
 import com.sism.iam.domain.user.UserRepository;
+import com.sism.iam.integration.casdoor.CasdoorClient;
+import com.sism.iam.integration.casdoor.CasdoorProperties;
+import com.sism.iam.integration.casdoor.CasdoorUserBindingService;
 import com.sism.iam.integration.dingtalk.DingTalkUserBindingService;
 import com.sism.iam.integration.dingtalk.domain.DingTalkUserBinding;
 import com.sism.organization.domain.OrgType;
@@ -67,6 +70,15 @@ class AuthServiceDingTalkQrLoginTest {
     @Mock
     private SecurityAuditRecorder securityAuditRecorder;
 
+    @Mock
+    private CasdoorClient casdoorClient;
+
+    @Mock
+    private CasdoorProperties casdoorProperties;
+
+    @Mock
+    private CasdoorUserBindingService casdoorUserBindingService;
+
     private AuthService authService;
 
     private final User primary = user(44L, "zlb_reporter", 35L, "张明");
@@ -85,7 +97,10 @@ class AuthServiceDingTalkQrLoginTest {
                 loginAttemptService,
                 organizationRepository,
                 dingTalkUserBindingService,
-                securityAuditRecorder
+                securityAuditRecorder,
+                casdoorClient,
+                casdoorProperties,
+                casdoorUserBindingService
         );
         lenient().when(jwtTokenService.getExpirationSeconds()).thenReturn(EXPIRES_IN);
     }

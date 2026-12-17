@@ -6,6 +6,12 @@ import com.sism.iam.application.dto.LoginResponse;
 import com.sism.iam.domain.user.User;
 import com.sism.iam.domain.user.UserRepository;
 import com.sism.iam.domain.user.UsernamePolicy;
+import com.sism.iam.integration.casdoor.CasdoorApiException;
+import com.sism.iam.integration.casdoor.CasdoorClient;
+import com.sism.iam.integration.casdoor.CasdoorProperties;
+import com.sism.iam.integration.casdoor.CasdoorTeacherGate;
+import com.sism.iam.integration.casdoor.CasdoorUserBindingService;
+import com.sism.iam.integration.casdoor.domain.CasdoorUserBinding;
 import com.sism.iam.integration.dingtalk.DingTalkUserBindingService;
 import com.sism.iam.integration.dingtalk.domain.DingTalkUserBinding;
 import com.sism.organization.domain.OrganizationRepository;
@@ -44,6 +50,10 @@ public class AuthService {
     private final DingTalkUserBindingService dingTalkUserBindingService;
     /** 等保安全审计（批次1）：登录成功/失败/登出落 audit_log；写入失败由其内部吞掉，不阻断认证 */
     private final SecurityAuditRecorder securityAuditRecorder;
+    /** 学校统一身份认证（Casdoor）三件套：配置开关 / OAuth2 客户端 / 手动绑定解析 */
+    private final CasdoorClient casdoorClient;
+    private final CasdoorProperties casdoorProperties;
+    private final CasdoorUserBindingService casdoorUserBindingService;
 
     /**
      * 用户登录
@@ -204,6 +214,60 @@ public class AuthService {
         LoginResponse response = buildLoginResponse(user, roleCodes, permissions, accessToken, refreshToken);
         response.setIdentities(toIdentities(bindings));
         return response;
+    }
+
+    /**
+     * 学校统一身份认证（Casdoor）登录：授权码换取校内身份，按手动绑定的系统账号签发本系统令牌。
+     *
+     * <p>映射策略（2026-12-15 拍板）：手动一对一——绑定行由管理员预先维护，
+     * 未绑定的统一身份一律拒绝（CASDOOR_UNBOUND），绝不自动建号。
+     * 教师准入（清单 D02）：groups 完整元素精确匹配教师组才放行，非教师一律拒绝（CASDOOR_NOT_TEACHER）；
+     * 学校侧 dw/roles/permissions/xh 不参与判定，本地组织、角色、权限全部取自 SISM。
+     *
+     * <p>异常语义（HTTP 状态由 GlobalExceptionHandler 显式映射，2026-12-16 清单 D03 核实：
+     * 与 DINGTALK_* 口径一致落 400，注释里早年写的 401 不作数）：
+     * <ul>
+     *   <li>code 空白 → IllegalArgumentException（400/1001）</li>
+     *   <li>集成未启用 → IllegalStateException（400/400，「统一身份认证未启用」）</li>
+     *   <li>换码失败 / userinfo 失败 / 学校服务不可达 → CASDOOR_AUTH_FAILED（400/400）</li>
+     *   <li>非教师组身份 → CASDOOR_NOT_TEACHER（400/400，「统一身份认证登录仅限教职工账号」）</li>
+     *   <li>未绑定 / 本地账号不存在 / 本地账号停用 → CASDOOR_UNBOUND（400/400）</li>
+     * </ul>
+     */
+    @Transactional
+    public LoginResponse loginByCasdoor(String code) {
+        if (code == null || code.isBlank()) {
+            throw new IllegalArgumentException("统一身份授权码不能为空");
+        }
+        if (!casdoorProperties.isEnabled()) {
+            throw new IllegalStateException("统一身份认证未启用");
+        }
+
+        CasdoorClient.CasdoorUser casdoorUser;
+        try {
+            casdoorUser = casdoorClient.authorizeAndFetchUser(code);
+        } catch (CasdoorApiException e) {
+            log.warn("[Casdoor] 换码/取身份失败: {}", e.getMessage());
+            throw new AuthenticationException("CASDOOR_AUTH_FAILED", "统一身份认证失败，请重试");
+        }
+
+        // 教师准入（清单 D02）：先于绑定查询，非教师不触库
+        if (!CasdoorTeacherGate.isTeacher(casdoorUser.groups(), casdoorProperties.getTeacherGroup())) {
+            log.info("[Casdoor] 非教师组身份被拒绝: sub={}, groups={}", casdoorUser.sub(), casdoorUser.groups());
+            throw new AuthenticationException("CASDOOR_NOT_TEACHER", "统一身份认证登录仅限教职工账号");
+        }
+
+        CasdoorUserBinding binding = casdoorUserBindingService.resolveBySub(casdoorUser.sub(), casdoorUser);
+        User user = loadActiveCasdoorUser(binding.getSysUserId(), casdoorUser);
+
+        List<String> roleCodes = userRepository.findRoleCodesByUserId(user.getId());
+        List<String> permissions = userRepository.findPermissionCodesByUserId(user.getId());
+        String accessToken = jwtTokenService.generateToken(user, roleCodes);
+        String refreshToken = jwtTokenService.generateRefreshToken(user, roleCodes);
+
+        log.info("[Casdoor] 统一身份登录成功: sub={}, dw={}, sysUserId={}",
+                casdoorUser.sub(), casdoorUser.dw(), user.getId());
+        return buildLoginResponse(user, roleCodes, permissions, accessToken, refreshToken);
     }
 
     /**
@@ -371,6 +435,22 @@ public class AuthService {
                 .filter(User::getIsActive)
                 .orElseThrow(() -> new AuthenticationException(
                         "DINGTALK_UNBOUND", "尚未开通本系统账号，请联系系统管理员开通"));
+    }
+
+    /**
+     * Casdoor 路径专用的账号加载：账号不存在/停用抛 CASDOOR_UNBOUND（清单 D03 统一口径）。
+     * 不复用 {@link #loadActiveUser}——那会带上 DINGTALK_UNBOUND 码，前端按钉钉语义提示。
+     */
+    private User loadActiveCasdoorUser(Long sysUserId, CasdoorClient.CasdoorUser casdoorUser) {
+        return userRepository.findById(sysUserId)
+                .filter(User::getIsActive)
+                .orElseThrow(() -> {
+                    // 清单 U02：停用/缺失账号的留痕，便于管理员对照绑定关系排查
+                    log.warn("[Casdoor] 统一身份对应的系统账号不存在或已停用: sub={}, sysUserId={}",
+                            casdoorUser.sub(), sysUserId);
+                    return new AuthenticationException(
+                            "CASDOOR_UNBOUND", CasdoorUserBindingService.UNBOUND_MESSAGE);
+                });
     }
 
     private LoginResponse buildLoginResponse(User user, List<String> roleCodes, List<String> permissions,

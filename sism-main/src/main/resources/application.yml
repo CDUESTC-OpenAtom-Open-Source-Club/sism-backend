@@ -135,6 +135,18 @@ app:
     # 扫码登录回调地址（原型占位值）：必须与钉钉开放平台「登录与分享 → 回调域名」登记的完全一致，
     # 上线前改成生产域名并通过 DINGTALK_QR_REDIRECT_URI 注入，不要把生产地址硬编码在这里
     qr-redirect-uri: ${DINGTALK_QR_REDIRECT_URI:http://localhost:3500/login}
+  # 学校统一身份认证（Casdoor，cas.cduestc.cn）：默认关闭，凭证经环境变量注入。
+  # client_secret 是后端机密，禁止写入仓库/日志/前端。
+  casdoor:
+    enabled: ${CASDOOR_ENABLED:false}
+    client-id: ${CASDOOR_CLIENT_ID:}
+    client-secret: ${CASDOOR_CLIENT_SECRET:}
+    # 测试期为校内 IP（如 http://10.0.0.14/login），正式为备案域名，须与 Casdoor 应用登记完全一致
+    redirect-uri: ${CASDOOR_REDIRECT_URI:}
+    host: ${CASDOOR_HOST:https://cas.cduestc.cn}
+    scope: ${CASDOOR_SCOPE:openid profile email}
+    # 教师准入组（清单 D02）：groups 元素与之完整精确相等才放行
+    teacher-group: ${CASDOOR_TEACHER_GROUP:cduestc/cduestc_teacher}
 
 # JWT Configuration
 jwt:

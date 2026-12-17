@@ -49,3 +49,29 @@ CREATE INDEX IF NOT EXISTS idx_sys_dingtalk_binding_dingtalk_user
 
 -- 生产库由 BIGSERIAL 自带同名序列；实体用 SEQUENCE 生成主键，H2 需显式建
 CREATE SEQUENCE IF NOT EXISTS sys_dingtalk_binding_id_seq START WITH 1 INCREMENT BY 1;
+
+-- CasdoorUserBindingRepositoryTest 专用（与 V112__casdoor_binding.sql 生产态对齐）
+-- 双向唯一：一个 casdoor_sub 只绑一个系统账号，一个 sys_user_id 也只认一个 sub
+-- 生产库对 sys_user 的外键在切片测试里没有对应表，不建
+DROP TABLE IF EXISTS sys_casdoor_binding;
+
+CREATE TABLE sys_casdoor_binding (
+    id               BIGINT       NOT NULL PRIMARY KEY,
+    sys_user_id      BIGINT       NOT NULL,
+    casdoor_sub      VARCHAR(64)  NOT NULL,
+    casdoor_username VARCHAR(100),
+    casdoor_name     VARCHAR(100),
+    casdoor_dw       VARCHAR(100),
+    bound_source     VARCHAR(16)  NOT NULL DEFAULT 'MANUAL',
+    bound_at         TIMESTAMP    NOT NULL,
+    created_at       TIMESTAMP    NOT NULL,
+    updated_at       TIMESTAMP    NOT NULL,
+    CONSTRAINT uk_sys_casdoor_binding_sub UNIQUE (casdoor_sub),
+    CONSTRAINT uk_sys_casdoor_binding_user UNIQUE (sys_user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sys_casdoor_binding_dw
+    ON sys_casdoor_binding(casdoor_dw);
+
+-- 生产库由 BIGSERIAL 自带同名序列；实体用 SEQUENCE 生成主键，H2 需显式建
+CREATE SEQUENCE IF NOT EXISTS sys_casdoor_binding_id_seq START WITH 1 INCREMENT BY 1;
