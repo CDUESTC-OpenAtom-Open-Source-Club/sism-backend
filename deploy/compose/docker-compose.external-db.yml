@@ -31,6 +31,15 @@ services:
       DINGTALK_H5_BASE_URL: ${DINGTALK_H5_BASE_URL:-}
       DINGTALK_TODO_CARD_TYPE_KEY: ${DINGTALK_TODO_CARD_TYPE_KEY:-}
       DINGTALK_AGENT_ID: ${DINGTALK_AGENT_ID:-}
+      # 2026-12-16 学校统一身份认证（Casdoor）透传，默认关闭；各默认值与
+      # application.yml 的 app.casdoor 段保持一致（与 docker-compose.yml 同口径）。
+      CASDOOR_ENABLED: ${CASDOOR_ENABLED:-false}
+      CASDOOR_CLIENT_ID: ${CASDOOR_CLIENT_ID:-}
+      CASDOOR_CLIENT_SECRET: ${CASDOOR_CLIENT_SECRET:-}
+      CASDOOR_REDIRECT_URI: ${CASDOOR_REDIRECT_URI:-}
+      CASDOOR_HOST: ${CASDOOR_HOST:-https://cas.cduestc.cn}
+      CASDOOR_SCOPE: ${CASDOOR_SCOPE:-openid profile email}
+      CASDOOR_TEACHER_GROUP: ${CASDOOR_TEACHER_GROUP:-cduestc/cduestc_teacher}
     ports:
       - "127.0.0.1:${BACKEND_PORT}:8080"
     volumes:

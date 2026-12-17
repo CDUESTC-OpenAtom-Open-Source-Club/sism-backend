@@ -147,6 +147,47 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void shouldMapCasdoorAuthFailedToBadRequestWithOriginalMessage() {
+        // 2026-12-16 Casdoor 清单 D03：CASDOOR_* 登录失败码显式映射，与 DINGTALK_* 口径一致落 400
+        var response = handler.handleAuthenticationException(
+                new com.sism.shared.domain.exception.AuthenticationException(
+                        "CASDOOR_AUTH_FAILED", "统一身份认证失败，请重试"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        ApiResponse<Void> body = response.getBody();
+        assertNotNull(body);
+        assertFalse(body.isSuccess());
+        assertEquals(com.sism.common.ErrorCodes.BAD_REQUEST, body.getCode());
+        assertEquals("统一身份认证失败，请重试", body.getMessage());
+    }
+
+    @Test
+    void shouldMapCasdoorNotTeacherToBadRequestWithOriginalMessage() {
+        var response = handler.handleAuthenticationException(
+                new com.sism.shared.domain.exception.AuthenticationException(
+                        "CASDOOR_NOT_TEACHER", "统一身份认证登录仅限教职工账号"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        ApiResponse<Void> body = response.getBody();
+        assertNotNull(body);
+        assertEquals(com.sism.common.ErrorCodes.BAD_REQUEST, body.getCode());
+        assertEquals("统一身份认证登录仅限教职工账号", body.getMessage());
+    }
+
+    @Test
+    void shouldMapCasdoorUnboundToBadRequestWithUnifiedMessage() {
+        var response = handler.handleAuthenticationException(
+                new com.sism.shared.domain.exception.AuthenticationException(
+                        "CASDOOR_UNBOUND", "统一身份认证账号未开通或已停用，请联系管理员"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        ApiResponse<Void> body = response.getBody();
+        assertNotNull(body);
+        assertEquals(com.sism.common.ErrorCodes.BAD_REQUEST, body.getCode());
+        assertEquals("统一身份认证账号未开通或已停用，请联系管理员", body.getMessage());
+    }
+
+    @Test
     void shouldConvertMalformedJsonToBadRequestResponse() {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/indicators/reminders/statuses");
         request.addHeader("X-Request-ID", "req-malformed-json");

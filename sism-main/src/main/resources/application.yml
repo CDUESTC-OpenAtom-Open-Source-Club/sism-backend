@@ -145,6 +145,8 @@ app:
     redirect-uri: ${CASDOOR_REDIRECT_URI:}
     host: ${CASDOOR_HOST:https://cas.cduestc.cn}
     scope: ${CASDOOR_SCOPE:openid profile email}
+    # 教师准入组（清单 D02）：groups 元素与之完整精确相等才放行
+    teacher-group: ${CASDOOR_TEACHER_GROUP:cduestc/cduestc_teacher}
 
 # JWT Configuration
 jwt:

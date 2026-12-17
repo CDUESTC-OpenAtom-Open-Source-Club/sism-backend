@@ -74,6 +74,16 @@ services:
       # 2026-11-30 扫码登录发版时在服务器上手工热加的透传行，未回写仓库，
       # 不补回则下次按仓库 compose 部署会静默丢掉扫码回调配置（.env 里配了也进不了容器）。
       DINGTALK_QR_REDIRECT_URI: ${DINGTALK_QR_REDIRECT_URI:-}
+      # 2026-12-16 学校统一身份认证（Casdoor）透传，默认关闭；各默认值与
+      # application.yml 的 app.casdoor 段保持一致，.env 只做变量替换，
+      # 是否真进容器以 docker inspect 核对为准。
+      CASDOOR_ENABLED: ${CASDOOR_ENABLED:-false}
+      CASDOOR_CLIENT_ID: ${CASDOOR_CLIENT_ID:-}
+      CASDOOR_CLIENT_SECRET: ${CASDOOR_CLIENT_SECRET:-}
+      CASDOOR_REDIRECT_URI: ${CASDOOR_REDIRECT_URI:-}
+      CASDOOR_HOST: ${CASDOOR_HOST:-https://cas.cduestc.cn}
+      CASDOOR_SCOPE: ${CASDOOR_SCOPE:-openid profile email}
+      CASDOOR_TEACHER_GROUP: ${CASDOOR_TEACHER_GROUP:-cduestc/cduestc_teacher}
       # 对接学校日志服务器，留空=不启用（logback 的 syslog appender 按 SYSLOG_HOST 非空条件挂载）
       SYSLOG_HOST: ${SYSLOG_HOST:-}
       SYSLOG_PORT: ${SYSLOG_PORT:-514}

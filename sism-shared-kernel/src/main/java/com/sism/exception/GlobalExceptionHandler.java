@@ -613,6 +613,12 @@ public class GlobalExceptionHandler {
             case "422", "INVALID_STATUS" -> ErrorCodes.INVALID_STATUS;
             case "429", "RATE_LIMIT_EXCEEDED" -> ErrorCodes.RATE_LIMIT_EXCEEDED;
             case "500", "TECHNICAL_ERROR", "INTERNAL_ERROR" -> ErrorCodes.INTERNAL_ERROR;
+            // 2026-12-16 Casdoor 清单 D03：钉钉/统一身份两类登录端点的失败码显式落 BAD_REQUEST(400)。
+            // 登录端点本无令牌语境，401 会误导前端走「令牌过期 → 刷新」链路（IDENTITY_NOT_ALLOWED
+            // 当年正是因此改投 403）；此处把原先靠 default 分支碰出来的 400 固化为显式映射，
+            // 行为与既有 DINGTALK_* 完全一致，新增 CASDOOR_* 同口径。
+            case "DINGTALK_UNBOUND", "DINGTALK_AUTH_FAILED", "DINGTALK_QR_AUTH_FAILED",
+                    "CASDOOR_UNBOUND", "CASDOOR_AUTH_FAILED", "CASDOOR_NOT_TEACHER" -> ErrorCodes.BAD_REQUEST;
             default -> {
                 try {
                     yield mapBusinessCodeToApiErrorCode(Integer.parseInt(code));
@@ -658,6 +664,10 @@ public class GlobalExceptionHandler {
             case "422", "INVALID_STATUS" -> HttpStatus.UNPROCESSABLE_ENTITY;
             case "429", "RATE_LIMIT_EXCEEDED" -> HttpStatus.TOO_MANY_REQUESTS;
             case "500", "TECHNICAL_ERROR", "INTERNAL_ERROR" -> HttpStatus.INTERNAL_SERVER_ERROR;
+            // 2026-12-16 Casdoor 清单 D03：登录端点失败码显式落 400，与上方业务码映射同批（见该处注释）。
+            // 历史行为即 400（default 分支），此处只是固化，DINGTALK_* 与 CASDOOR_* 口径一致。
+            case "DINGTALK_UNBOUND", "DINGTALK_AUTH_FAILED", "DINGTALK_QR_AUTH_FAILED",
+                    "CASDOOR_UNBOUND", "CASDOOR_AUTH_FAILED", "CASDOOR_NOT_TEACHER" -> HttpStatus.BAD_REQUEST;
             default -> {
                 try {
                     yield getHttpStatus(Integer.parseInt(code));

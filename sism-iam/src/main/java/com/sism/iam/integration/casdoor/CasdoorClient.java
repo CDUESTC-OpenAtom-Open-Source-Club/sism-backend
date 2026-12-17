@@ -3,6 +3,7 @@ package com.sism.iam.integration.casdoor;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -39,6 +40,8 @@ public class CasdoorClient {
 
     private final CasdoorProperties properties;
     private final HttpClient httpClient;
+    /** 出站守卫（清单 C06）：每次发送前校验目标 URL，只放行配置学校的公网 https/http 地址。 */
+    private final CasdoorEndpointGuard endpointGuard;
 
     /**
      * userinfo 返回的校内身份。sub 是跨系统唯一标识（映射主键）；
@@ -60,11 +63,24 @@ public class CasdoorClient {
     /** 令牌端点响应中本系统关心的字段（refresh_token 本期不留存）。 */
     public record CasdoorToken(String accessToken, String tokenType, int expiresInSeconds) {}
 
+    // 多构造器时须显式标注主构造器，测试构造器仅供直接 new；否则 Spring 会找无参构造并在启动时报 NoSuchMethodException。
+    @Autowired
     public CasdoorClient(CasdoorProperties properties) {
+        this(properties,
+                new CasdoorEndpointGuard(properties),
+                HttpClient.newBuilder()
+                        .connectTimeout(Duration.ofSeconds(properties.getTimeoutSeconds()))
+                        // 清单 C06：不跟随任何重定向，杜绝绕过出站校验的后续跳
+                        .followRedirects(HttpClient.Redirect.NEVER)
+                        .build());
+    }
+
+    // 多构造器时须显式标注主构造器，测试构造器仅供直接 new；生产装配只走上面的 @Autowired 构造器。
+    /** 单测构造：本地 mock server（127.0.0.1）注入放行的守卫替身，生产代码不走这条路。 */
+    CasdoorClient(CasdoorProperties properties, CasdoorEndpointGuard endpointGuard, HttpClient httpClient) {
         this.properties = properties;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(properties.getTimeoutSeconds()))
-                .build();
+        this.endpointGuard = endpointGuard;
+        this.httpClient = httpClient;
     }
 
     public boolean isAvailable() {
@@ -154,6 +170,8 @@ public class CasdoorClient {
     }
 
     private JsonNode readJson(HttpRequest request) {
+        // 清单 C06：所有出站请求的统一闸口，校验目标 URL（协议/主机/解析地址）后才发送
+        endpointGuard.check(request.uri().toString());
         HttpResponse<String> response;
         try {
             response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());

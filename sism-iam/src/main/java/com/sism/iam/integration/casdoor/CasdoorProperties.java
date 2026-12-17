@@ -41,6 +41,12 @@ public class CasdoorProperties {
     /** 授权 scope，多个用空格分隔；userinfo 返回字段随 scope 变化。 */
     private String scope = "openid profile email";
 
+    /**
+     * 教师组全名（清单 D02）：userinfo.groups 的元素必须与之完整精确相等
+     * （不剥空白、不忽略大小写）才允许登录；双组并存按教师，仅学生/空/未知组一律拒绝。
+     */
+    private String teacherGroup = "cduestc/cduestc_teacher";
+
     private int timeoutSeconds = 15;
 
     /** 登录是否可用：总开关 + 三项凭证齐备。 */
